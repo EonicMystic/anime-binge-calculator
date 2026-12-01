@@ -114,6 +114,22 @@ input[type=number]{width:72px}
 .q .sb{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px;max-width:260px}
 .q .sb i{display:block;height:100%;background:var(--good)}
 .epbtn{border:1px solid var(--good);background:var(--good-soft);color:var(--good);font-weight:600;font-size:13px;border-radius:999px;padding:5px 12px;cursor:pointer}
+.wk{font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:16px 0 4px}
+.sd{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.sd.today{background:var(--accent-soft);margin:0 -10px;padding-left:10px;padding-right:10px;border-radius:8px}
+.sd .dt{font-weight:600;font-size:14px}
+.sd .dt small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.se{display:grid;grid-template-columns:22px 70px minmax(0,1fr);gap:6px;align-items:start;font-size:14px;padding:2px 0}
+.se input{width:18px;height:18px;margin:1px 0 0}
+.se .tm{font-family:var(--mono);font-size:12px;color:var(--muted);padding-top:2px}
+.se.done .nm{text-decoration:line-through;color:var(--muted)}
+.se.out:not(.done) .nm b{color:var(--warn)}
+.est{color:var(--muted);font-size:12px}
+.chg{font-size:13.5px;margin:4px 0}
+.ss{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.ss:first-child{border-top:0}
+.ss img,.ss .ph{width:36px;height:51px;border-radius:4px;object-fit:cover;background:var(--snow)}
+.ss small{display:block;color:var(--muted);font-size:12.5px}
 .donetag{font:600 11px var(--mono);text-transform:uppercase;color:var(--good)}
 .newep{font:600 10.5px var(--mono);text-transform:uppercase;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:4px;white-space:nowrap}
 .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
@@ -154,14 +170,14 @@ footer{font-size:12.5px;color:var(--muted)}
       <button class="btn sm" id="sharePlan" type="button">Share link</button>
       <button class="btn sm" id="delPlan" type="button">Delete</button>
     </div>
-    <div class="row" style="margin-top:10px"><span class="muted">Kind</span><span class="seg" role="group" aria-label="Kind of binge"><button type="button" data-type="plan">Planner</button><button type="button" data-type="simple">Simple</button></span><span class="muted" id="typeNote"></span></div>
-    <div class="row" id="newRow" hidden style="margin-top:10px"><span class="muted">New binge:</span><button class="btn sm" data-newtype="plan" type="button">Planner</button><button class="btn sm" data-newtype="simple" type="button">Simple</button><button class="btn sm" id="newCancel" type="button">Cancel</button></div>
+    <div class="row" style="margin-top:10px" id="kindRow"><span class="muted">Kind</span><span class="seg" role="group" aria-label="Kind of binge"><button type="button" data-type="plan">Planner</button><button type="button" data-type="simple">Simple</button></span><span class="muted" id="typeNote"></span></div>
+    <div class="row" id="newRow" hidden style="margin-top:10px"><span class="muted">New binge:</span><button class="btn sm" data-newtype="plan" type="button">Planner</button><button class="btn sm" data-newtype="simple" type="button">Simple</button><span id="newSeasons"></span><button class="btn sm" id="newCancel" type="button">Cancel</button></div>
     <div class="row" id="renameRow" hidden style="margin-top:10px"><input type="text" id="renameIn" maxlength="60" aria-label="Plan name"><button class="btn sm primary" id="renameOk" type="button">Save</button></div>
     <div class="row" id="delRow" hidden style="margin-top:10px"><span class="muted">Delete this plan?</span><button class="btn sm" id="delYes" type="button">Delete</button><button class="btn sm" id="delNo" type="button">Keep</button></div>
     <div class="row" id="shareRow" hidden style="margin-top:10px"><input type="text" id="shareIn" readonly style="flex:1;min-width:0" aria-label="Share link"><button class="btn sm" id="copyShare" type="button">Copy</button></div>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="addPanel">
     <div class="label">Add anime</div>
     <div class="search"><input id="q" type="search" placeholder="Search for an anime…" autocomplete="off" aria-label="Search for an anime"><div class="results" id="results"></div></div>
     <div class="row" style="margin-top:10px">
@@ -177,7 +193,21 @@ footer{font-size:12.5px;color:var(--muted)}
     <div id="sOut" style="margin-top:12px"></div>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="seasonPanel" hidden>
+    <div id="seasonHead"></div>
+    <div id="seasonChanges"></div>
+    <div id="seasonBehind"></div>
+    <div id="seasonCal" style="margin-top:12px"></div>
+    <div id="seasonTba"></div>
+  </section>
+
+  <section class="panel" id="seasonShows" hidden>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><div class="label" style="margin:0">Shows in this calendar</div><button class="btn sm" id="seasonMore" type="button">+ Add shows from this season</button></div>
+    <div id="seasonPick" hidden></div>
+    <div id="seasonList"></div>
+  </section>
+
+  <section class="panel" id="queuePanel">
     <div class="row" style="justify-content:space-between;margin-bottom:10px"><div class="label" id="queueLabel" style="margin:0">Your binge</div><span id="queueTools"></span></div>
     <div id="queue"></div>
   </section>
@@ -420,6 +450,181 @@ function simpleRow(it, i, T) {
     <div class="side"><button class="ib" data-rm type="button" aria-label="Remove">✕</button></div></div>`;
 }
 
+/* ---------- season calendar ----------
+ * Built from the anime schedule site's data for one season (data/seasons/<key>.json, rebuilt every day), for the
+ * shows you follow there. Every time you open it, it reads the latest file, so new premiere dates, weekly times,
+ * episode counts and breaks show up on their own. Times are US streaming times in CST, like the schedule. */
+const CST = -6 * 3600e3;
+const cstMs = (date, time) => { const [y, m, d] = date.split("-").map(Number), [h, mi] = (time || "00:00").split(":").map(Number); return Date.UTC(y, m - 1, d, h, mi) - CST; };
+const cstDate = at => new Date(at + CST).toISOString().slice(0, 10);
+const cstTime = at => { const d = new Date(at + CST); let h = d.getUTCHours(); const ap = h < 12 ? "AM" : "PM"; h = h % 12 || 12; return `${h}:${String(d.getUTCMinutes()).padStart(2, "0")} ${ap}`; };
+const SEASON_DATA = {};   // key -> { at, d }
+async function seasonData(key, force) {
+  const c = SEASON_DATA[key];
+  if (c && !force && Date.now() - c.at < 30 * 60e3) return c.d;
+  const r = await fetch(`/anime-schedule/data/seasons/${key}.json`, { cache: "no-cache" });
+  if (!r.ok) throw new Error(`The schedule doesn't have ${key} yet`);
+  const d = await r.json(); SEASON_DATA[key] = { at: Date.now(), d }; return d;
+}
+const schedSid = sh => sh.id > 0 ? "al" + sh.id : sh.malId ? "mal" + sh.malId : "t:" + sh.title;
+const followedIn = (key) => { try { return JSON.parse(localStorage.getItem("watchlist:" + key) || "[]"); } catch (e) { return []; } };
+// Every episode of a show with its US release time: the schedule's timetable where it has one, then weekly from the
+// next release (or the premiere), counting back for ones already out. est = worked out from the weekly slot.
+// Roughly when a season starts: the first of January, April, July or October (a week or two early for early starts).
+const seasonStart = key => { const [y, se] = String(key).split("-"), m = { winter: 1, spring: 4, summer: 7, fall: 10 }[se] || 1; return Date.UTC(Number(y), m - 1, 1) - 14 * 864e5; };
+function episodesOf(sh, key) {
+  const T = TR(), known = new Map((sh.upcoming || []).filter(u => u.ep).map(u => [u.ep, cstMs(u.at.slice(0, 10), u.at.slice(11, 16))]));
+  const nx = T && T.nextRelease ? T.nextRelease(sh) : null;
+  let anchorEp = null, anchorAt = null, anchorEst = true;
+  if (nx && nx.ep) { anchorEp = nx.ep; anchorAt = nx.at; anchorEst = nx.est; }
+  else if (sh.premiere) { anchorEp = sh.continuing && sh.aired ? null : 1; anchorAt = cstMs(sh.premiere, sh.time); anchorEst = !sh.time; }
+  if (anchorEp == null) return [];
+  const total = sh.episodes || Math.max(anchorEp + 11, ...known.keys(), 12), out = [];
+  for (let ep = 1; ep <= total && out.length < 80; ep++) {
+    if (known.has(ep)) { out.push({ ep, at: known.get(ep), est: false, noTime: false }); continue; }
+    const at = anchorAt + (ep - anchorEp) * 7 * 864e5;
+    // A show continuing from last season: only this season's episodes.
+    if (key && sh.continuing && at < seasonStart(key)) continue;
+    out.push({ ep, at, est: ep !== anchorEp || anchorEst, noTime: !sh.time });
+  }
+  return out;
+}
+function seasonShows(p, d) {
+  const ids = new Set(p.season.src === "follows" ? followedIn(p.season.key) : p.season.ids || []);
+  return d.shows.filter(sh => ids.has(schedSid(sh)));
+}
+// Watched = your Tracker progress (or ticks saved in this binge if the show isn't on your Tracker).
+function seenEp(p, sh) {
+  const T = TR(), e = T && T.entry ? (T.entry(sh.id) || (sh.malId ? T.entry(-sh.malId) : null)) : null;
+  if (e) return e.status === "COMPLETED" ? sh.episodes || 9999 : e.progress || 0;
+  return (p.seen || {})[schedSid(sh)] || 0;
+}
+const fpOf = sh => [sh.premiere || "", sh.weekday ?? "", sh.time || "", sh.episodes || "", sh.delay ? sh.delay.until || "" : ""].join("|");
+async function renderSeason(force) {
+  const p = P(), key = p.season.key;
+  let d;
+  try { d = await seasonData(key, force); }
+  catch (e) { $("seasonHead").innerHTML = `<p class="msg err">${esc(e.message)}. It'll show up once the schedule site builds it.</p>`; $("seasonCal").innerHTML = ""; return; }
+  if (P() !== p) return;
+  p.season.checked = Date.now();
+  const shows = seasonShows(p, d), now = Date.now(), t = cstDate(now);
+  const eps = shows.flatMap(sh => episodesOf(sh, key).map(x => ({ ...x, sh })));
+  const weekly = shows.filter(sh => sh.weekday != null && (!sh.episodes || seenEp(p, sh) < sh.episodes));
+  const perWeek = weekly.reduce((a, sh) => a + (sh.length || 24), 0);
+  $("seasonHead").innerHTML = `<div class="row" style="justify-content:space-between"><div><div class="label" style="margin:0">${esc(d.label || key)} season calendar</div>
+      <div class="muted" style="margin-top:4px">${shows.length} ${shows.length === 1 ? "show" : "shows"} · ${eps.length} episodes${perWeek ? ` · about ${fmtTime(perWeek)} of new episodes a week` : ""}</div>
+      <div class="muted">From the <a href="/anime-schedule/#${esc(key)}">anime schedule</a>, updated ${esc(d.updated ? new Date(d.updated).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "daily")} · checked ${esc(new Date(p.season.checked).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }))} · US times in CST</div></div>
+      <span class="row" style="gap:6px"><button class="btn sm" id="seasonRefresh" type="button">Check now</button><button class="btn sm" id="seasonIcs" type="button">Add to calendar</button></span></div>
+    ${!shows.length ? `<div class="callout">You don't follow any ${esc(d.label || "")} shows yet. Tap <b>+ Add shows from this season</b> below, or follow shows on the <a href="/anime-schedule/#${esc(key)}">schedule</a>.</div>` : ""}
+    ${p.season.icsFp && p.season.icsFp !== shows.map(fpOf).join(";") + shows.length ? `<div class="callout warn">The schedule has changed since you added this to your calendar. Tap <b>Add to calendar</b> again to get the new times.</div>` : ""}`;
+  // What changed since you last looked: premiere dates, weekly times, episode counts, breaks.
+  const snap = p.season.snap || {}, changes = [];
+  for (const sh of shows) {
+    const old = snap[schedSid(sh)]; if (!old || old === fpOf(sh)) continue;
+    const [op, ow, ot, oe, odl] = old.split("|"), bits = [];
+    if (op !== (sh.premiere || "")) bits.push(sh.premiere ? `premiere ${op ? "moved to" : "set for"} ${fmtDate(parseIso(sh.premiere))}` : "premiere date removed");
+    if (ot !== (sh.time || "") || String(ow) !== String(sh.weekday ?? "")) bits.push(sh.time ? `weekly time now ${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][sh.weekday] || ""} ${cstTime(cstMs("2026-01-05", sh.time))} CST` : "weekly time not set");
+    if (oe !== String(sh.episodes || "")) bits.push(sh.episodes ? `${sh.episodes} episodes${oe ? ` (was ${oe})` : " announced"}` : "episode count removed");
+    if (odl !== (sh.delay ? sh.delay.until || "" : "")) bits.push(sh.delay ? `on break until ${fmtDate(parseIso(sh.delay.until.slice(0, 10)))}` : "back from its break");
+    if (bits.length) changes.push(`<div class="chg"><b>${esc(sh.title)}</b>: ${esc(bits.join(", "))}</div>`);
+  }
+  const newSnap = Object.fromEntries(shows.map(sh => [schedSid(sh), fpOf(sh)]));
+  if (!p.season.snap) { p.season.snap = newSnap; save(); }
+  $("seasonChanges").innerHTML = changes.length ? `<div class="callout"><b>Updated since you last looked</b>${changes.join("")}<div class="row" style="margin-top:6px"><button class="btn sm" id="seasonAck" type="button">Got it</button></div></div>` : "";
+  renderSeason.snap = newSnap;
+  // Out but not ticked off.
+  const behind = eps.filter(x => x.at <= now && x.ep > seenEp(p, x.sh));
+  $("seasonBehind").innerHTML = behind.length ? `<div class="callout warn">${behind.length} ${behind.length === 1 ? "episode is" : "episodes are"} out that you haven't checked off: ${[...new Set(behind.map(x => x.sh.title))].slice(0, 4).map(esc).join(", ")}${new Set(behind.map(x => x.sh.title)).size > 4 ? "…" : ""}.</div>` : "";
+  // Week by week from the start of this week (earlier weeks on request).
+  const byDay = new Map();
+  for (const x of eps.sort((a, b) => a.at - b.at)) { const k = cstDate(x.at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(x); }
+  const weekStart = k => { const d = parseIso(k); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
+  const thisWeek = weekStart(t);
+  const daysK = [...byDay.keys()].sort().filter(k => renderSeason.all || weekStart(k) >= thisWeek || byDay.get(k).some(x => x.ep > seenEp(p, x.sh)));
+  let html = "", lastWk = "";
+  for (const k of daysK) {
+    const wk = weekStart(k);
+    if (wk !== lastWk) { html += `<div class="wk">Week of ${esc(fmtDate(parseIso(wk)))}</div>`; lastWk = wk; }
+    const dt = parseIso(k);
+    html += `<div class="sd ${k === t ? "today" : ""}"><div class="dt">${esc(fmtDate(dt))}<small>${k === t ? "Today" : dt.toLocaleDateString("en-US", { weekday: "long" })}</small></div><div>${byDay.get(k).map(x => {
+      const done = x.ep <= seenEp(p, x.sh), out = x.at <= now;
+      return `<label class="se ${done ? "done" : ""} ${out ? "out" : ""}"><input type="checkbox" data-sep="${esc(schedSid(x.sh))}" data-ep="${x.ep}" ${done ? "checked" : ""} aria-label="Watched ${esc(x.sh.title)} episode ${x.ep}"><span class="tm">${x.noTime ? "TBA" : esc(cstTime(x.at))}</span><span class="nm"><b>${esc(x.sh.title)}</b> · Ep ${x.ep}${x.est ? ` <span class="est" title="Worked out from the weekly time slot">(est.)</span>` : ""}</span></label>`;
+    }).join("")}</div></div>`;
+  }
+  const hiddenEarlier = [...byDay.keys()].length - daysK.length;
+  $("seasonCal").innerHTML = (hiddenEarlier || renderSeason.all ? `<button class="btn sm" id="seasonAll" type="button">${renderSeason.all ? "Hide earlier weeks" : `Show earlier weeks (${hiddenEarlier} days)`}</button>` : "") + (html || (shows.length ? `<p class="msg">No release dates yet. They'll fill in here as the schedule gets them.</p>` : ""));
+  const tba = shows.filter(sh => !episodesOf(sh, key).length);
+  $("seasonTba").innerHTML = tba.length ? `<div class="wk">No US release date yet</div>${tba.map(sh => `<div class="chg">${esc(sh.title)} <span class="est">· checked every day</span></div>`).join("")}` : "";
+  // Shows in the calendar, with Follow toggles for the rest of the season.
+  $("seasonList").innerHTML = shows.length ? shows.map(sh => {
+    const seen = seenEp(p, sh), nx = TR() && TR().nextRelease ? TR().nextRelease(sh) : null;
+    return `<div class="ss">${sh.cover ? `<img src="${esc(sh.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}<div><b>${esc(sh.title)}</b><small>${seen ? `${Math.min(seen, sh.episodes || seen)}/${sh.episodes || "?"} watched · ` : ""}${nx ? `Next${nx.ep ? ` ep ${nx.ep}` : ""}: ${esc(TR().whenText(nx.at))}${nx.est ? " (est.)" : ""}` : sh.premiere ? `Premieres ${esc(fmtDate(parseIso(sh.premiere)))}` : "Date not announced"}</small></div>
+      <button class="ib" data-sunfollow="${esc(schedSid(sh))}" type="button" aria-label="Remove ${esc(sh.title)} from this calendar">✕</button></div>`;
+  }).join("") : `<p class="msg">No shows yet.</p>`;
+  renderSeason.d = d; renderSeason.shows = shows; renderSeason.eps = eps;
+  save();
+}
+// Follow or unfollow on the schedule (that's what this calendar is built from).
+function setSeasonFollow(p, id, on) {
+  const T = TR();
+  if (p.season.src === "follows") {
+    if (T && T.setFollowing) T.setFollowing(p.season.key, id, on);
+    else { const l = followedIn(p.season.key).filter(x => x !== id); if (on) l.push(id); try { localStorage.setItem("watchlist:" + p.season.key, JSON.stringify(l)); } catch (e) {} }
+  } else { const l = (p.season.ids || []).filter(x => x !== id); if (on) l.push(id); p.season.ids = l; }
+}
+function renderSeasonPicker() {
+  const p = P(), d = renderSeason.d; if (!d) return;
+  const have = new Set(renderSeason.shows.map(schedSid));
+  const rest = d.shows.filter(sh => !have.has(schedSid(sh))).sort((a, b) => (a.premiere || "9") .localeCompare(b.premiere || "9") || a.title.localeCompare(b.title));
+  $("seasonPick").innerHTML = rest.length ? `<div class="pick">${rest.map(sh => `<label><input type="checkbox" value="${esc(schedSid(sh))}"> <span>${esc(sh.title)} <small>· ${sh.premiere ? esc(fmtDate(parseIso(sh.premiere))) : "date TBA"}${sh.episodes ? ` · ${sh.episodes} eps` : ""}</small></span></label>`).join("")}</div>
+    <div class="row"><button class="btn sm primary" id="seasonAddSel" type="button">Add selected</button><span class="muted">They're followed on the schedule too.</span></div>` : `<p class="msg">You're following every show this season.</p>`;
+}
+function downloadSeasonIcs() {
+  const p = P(), eps = renderSeason.eps || [], shows = renderSeason.shows || [];
+  if (!eps.length) { toast("Nothing with a release date yet"); return; }
+  const esc2 = t => String(t).replace(/[\\,;]/g, m => "\\" + m).replace(/\n/g, "\\n");
+  const z = ms => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const stamp = z(Date.now()), lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Blake's Sites//Binge Calculator//EN", "CALSCALE:GREGORIAN", `X-WR-CALNAME:${esc2(p.name)}`];
+  for (const x of eps) {
+    const uid = `ep-${schedSid(x.sh)}-${x.ep}-${p.season.key}@eonicmystic.github.io`;
+    const sum = `${x.sh.title} · Ep ${x.ep}${x.est ? " (est.)" : ""}`;
+    if (x.noTime) lines.push("BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${cstDate(x.at).replace(/-/g, "")}`, `DTEND;VALUE=DATE:${iso(addDays(parseIso(cstDate(x.at)), 1)).replace(/-/g, "")}`, `SUMMARY:${esc2(sum)}`, "TRANSP:TRANSPARENT", "END:VEVENT");
+    else lines.push("BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${stamp}`, `DTSTART:${z(x.at)}`, `DTEND:${z(x.at + (x.sh.length || 24) * 60e3)}`, `SUMMARY:${esc2(sum)}`,
+      `DESCRIPTION:${esc2(`New episode in the US.${x.est ? " Time worked out from the weekly slot; check the schedule." : ""}\nhttps://eonicmystic.github.io/anime-schedule/`)}`, "TRANSP:TRANSPARENT", "END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  const blob = new Blob([lines.join("\r\n")], { type: "text/calendar" }), a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `${p.name.replace(/[^\w -]+/g, "").trim() || "season"}.ics`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  p.season.icsFp = shows.map(fpOf).join(";") + shows.length; save(); renderSeason();
+  toast("Calendar file downloaded. Open it to add the episodes to your calendar.");
+}
+document.addEventListener("click", async ev => {
+  if (P().type !== "season") return;
+  const p = P(), id = ev.target.id;
+  if (id === "seasonRefresh") { ev.target.textContent = "Checking…"; await renderSeason(true); toast("Up to date with the schedule"); return; }
+  if (id === "seasonIcs") { downloadSeasonIcs(); return; }
+  if (id === "seasonAck") { p.season.snap = renderSeason.snap; save(); renderSeason(); return; }
+  if (id === "seasonAll") { renderSeason.all = !renderSeason.all; renderSeason(); return; }
+  if (id === "seasonMore") { const pk = $("seasonPick"); pk.hidden = !pk.hidden; if (!pk.hidden) renderSeasonPicker(); return; }
+  if (id === "seasonAddSel") { const sel = [...$("seasonPick").querySelectorAll("input:checked")].map(c => c.value); sel.forEach(x => setSeasonFollow(p, x, true)); $("seasonPick").hidden = true; save(); renderSeason(); toast(`Added ${sel.length}`); return; }
+  const uf = ev.target.closest("[data-sunfollow]"); if (uf) { setSeasonFollow(p, uf.dataset.sunfollow, false); save(); renderSeason(); }
+});
+document.addEventListener("change", ev => {
+  const c = ev.target.closest("[data-sep]"); if (!c || P().type !== "season") return;
+  const p = P(), sh = (renderSeason.shows || []).find(x => schedSid(x) === c.dataset.sep); if (!sh) return;
+  const ep = Number(c.dataset.ep), val = c.checked ? ep : ep - 1, T = TR();
+  const e = T && T.entry ? (T.entry(sh.id) || (sh.malId ? T.entry(-sh.malId) : null)) : null;
+  // Checking an episode marks it (and the ones before it) watched on your Tracker; unchecking goes back one.
+  if (T && T.set && sh.id > 0 && (c.checked ? !e || (e.progress || 0) < ep : e && (e.progress || 0) >= ep)) {
+    T.set(sh.id, { progress: val }, { title: sh.title, cover: sh.cover, episodes: sh.episodes, duration: sh.length, format: "TV", url: sh.url, malId: sh.malId });
+  } else { p.seen = p.seen || {}; p.seen[schedSid(sh)] = val; save(); }
+  renderSeason();
+});
+// While the page stays open, check the schedule again every hour.
+setInterval(() => { if (P().type === "season" && !document.hidden) renderSeason(true); }, 3600e3);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && P().type === "season" && Date.now() - (P().season.checked || 0) > 3600e3) renderSeason(true); });
+
 /* ---------- render ---------- */
 function renderPlans() {
   $("planSel").innerHTML = Object.entries(DB.plans).sort((a, b) => a[1].at - b[1].at).map(([id, p]) => `<option value="${id}" ${id === DB.current ? "selected" : ""}>${esc(p.name)}</option>`).join("");
@@ -617,15 +822,18 @@ function needPace(p, sched) {
 let SCHED = null;
 function render() {
   renderPlans(); renderSettings();
-  const simple = P().type === "simple";
-  document.querySelectorAll("[data-type]").forEach(b => b.setAttribute("aria-pressed", b.dataset.type === P().type));
+  const type = P().type, simple = type === "simple", season = type === "season";
+  document.querySelectorAll("[data-type]").forEach(b => b.setAttribute("aria-pressed", b.dataset.type === type));
+  $("kindRow").hidden = season;
   $("typeNote").textContent = simple ? "Tick off episodes as you go, and see how long the rest takes." : "A day-by-day plan with dates, order and time savers.";
-  $("simplePanel").hidden = !simple; $("howPanel").hidden = $("resultsPanel").hidden = $("dayPanel").hidden = simple;
+  $("simplePanel").hidden = !simple; $("howPanel").hidden = $("resultsPanel").hidden = $("dayPanel").hidden = simple || season;
+  $("seasonPanel").hidden = $("seasonShows").hidden = !season; $("addPanel").hidden = $("queuePanel").hidden = season;
   if (simple) renderSimple();
+  if (season) { renderSeason(); return; }
   SCHED = schedule(P());
   renderQueue(SCHED); renderResults(SCHED); renderPlan(SCHED);
 }
-function changed() { save(); SCHED = schedule(P()); renderQueue(SCHED); if (P().type === "simple") renderSimple(); else { renderResults(SCHED); renderPlan(SCHED); } }
+function changed() { if (P().type === "season") { save(); renderSeason(); return; } save(); SCHED = schedule(P()); renderQueue(SCHED); if (P().type === "simple") renderSimple(); else { renderResults(SCHED); renderPlan(SCHED); } }
 
 /* ---------- adding anime ---------- */
 function addMedia(list, fromOf) {
@@ -940,9 +1148,17 @@ async function shareImage(btn) {
 
 /* ---------- plans: switch, new, rename, delete, share ---------- */
 $("planSel").addEventListener("change", () => { DB.current = $("planSel").value; save(); renderPlan.all = false; render(); });
-$("newPlan").addEventListener("click", () => { $("newRow").hidden = !$("newRow").hidden; });
+$("newPlan").addEventListener("click", async () => {
+  $("newRow").hidden = !$("newRow").hidden; if ($("newRow").hidden) return;
+  // Season calendars for the schedule's current and next seasons.
+  try { const idx = await (await fetch("/anime-schedule/data/index.json", { cache: "no-cache" })).json();
+    $("newSeasons").innerHTML = ["current", "next"].filter(k => idx[k]).map(k => `<button class="btn sm" data-newseason="${esc(idx[k].key)}" data-label="${esc(idx[k].label)}" type="button">${esc(idx[k].label)} calendar</button>`).join("");
+  } catch (e) { $("newSeasons").innerHTML = ""; }
+});
 $("newCancel").addEventListener("click", () => { $("newRow").hidden = true; });
 document.addEventListener("click", ev => {
+  const ns = ev.target.closest("[data-newseason]");
+  if (ns) { newSeasonPlan(ns.dataset.newseason, ns.dataset.label); $("newRow").hidden = true; return; }
   const nt = ev.target.closest("[data-newtype]");
   if (nt) {
     const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(`Binge ${Object.keys(DB.plans).length + 1}`, nt.dataset.newtype); DB.current = id;
@@ -964,6 +1180,7 @@ $("delYes").addEventListener("click", () => {
 // Share link: the plan's shows, episode ranges and settings packed into the link (no checkmarks).
 function packPlan(p) {
   const s = p.s;
+  if (p.type === "season") return { n: p.name, ty: "c", k: p.season.key, l: p.season.label, ids: p.season.src === "follows" ? followedIn(p.season.key) : p.season.ids || [] };
   return { n: p.name, ty: p.type === "simple" ? "s" : "p", i: p.items.map(it => [it.id, it.from, it.to, seenOf(it)]), s: { m: s.mode, e: s.eps, t: s.mins, o: s.on.map(Number).join(""), c: +s.custom, st: s.start, dl: s.deadline || "", so: +s.skipOp, om: s.opMin, sf: +s.skipFill, sp: s.speed, or: s.order, rn: s.rotN, off: s.off || [], ai: s.airing === false ? 0 : 1 } };
 }
 const b64 = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -977,6 +1194,7 @@ $("copyShare").addEventListener("click", async () => {
 });
 async function openShared(code) {
   let d; try { d = JSON.parse(unb64(code)); } catch (e) { toast("That share link is broken."); return; }
+  if (d.ty === "c") { const id = "p" + Date.now().toString(36), p = newPlan(d.n || "Shared season", "season"); p.season = { key: d.k, label: d.l, src: "fixed", ids: d.ids || [] }; DB.plans[id] = p; DB.current = id; save(); render(); toast(`Opened "${p.name}"`); return; }
   const id = "p" + Date.now().toString(36), p = newPlan(d.n || "Shared plan", d.ty === "s" ? "simple" : "plan"), s = d.s || {};
   Object.assign(p.s, { mode: s.m === "time" ? "time" : "eps", eps: s.e || p.s.eps, mins: s.t || p.s.mins, on: s.o ? s.o.split("").map(x => x === "1") : p.s.on, custom: !!s.c,
     start: s.st || today(), deadline: s.dl || "", skipOp: !!s.so, opMin: s.om ?? 3, skipFill: !!s.sf, speed: s.sp || 1, order: s.or === "rotate" ? "rotate" : "one", rotN: s.rn || 2, off: Array.isArray(s.off) ? s.off : [], airing: s.ai !== 0 });
@@ -989,9 +1207,17 @@ async function openShared(code) {
   } catch (e) { toast("Couldn't load the shows: " + e.message); }
 }
 // Sent from Watch Order's "Plan a binge" button.
+function newSeasonPlan(key, label) {
+  // One calendar per season: reuse it if you already made one.
+  const have = Object.entries(DB.plans).find(([, p]) => p.type === "season" && p.season.key === key);
+  if (have) { DB.current = have[0]; save(); render(); return; }
+  const id = "p" + Date.now().toString(36), p = newPlan(`${label || key} season`, "season");
+  p.season = { key, label, src: "follows" }; DB.plans[id] = p; DB.current = id; save(); render();
+}
 async function takeIncoming() {
   const inc = store.get("binge:incoming", null); if (!inc) return;
   try { localStorage.removeItem("binge:incoming"); } catch (e) {}
+  if (inc.kind === "season") { newSeasonPlan(inc.key, inc.label); return; }
   const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(inc.name || "Watch Order binge"); DB.current = id;
   if (inc.deadline) DB.plans[id].s.deadline = inc.deadline;
   save(); render();
