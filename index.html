@@ -110,9 +110,20 @@ input[type=number]{width:72px}
 .pd.today{background:var(--accent-soft);margin:0 -10px;padding-left:10px;padding-right:10px;border-radius:8px}
 .pd.done .what{text-decoration:line-through;color:var(--muted)}
 .pd.late .dt{color:var(--warn)}
+.newep{font:600 10.5px var(--mono);text-transform:uppercase;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:4px;white-space:nowrap}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--good);border-radius:4px}
+.callout.warn{background:var(--warn-soft)}
+.prog b{color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:4px 10px;font-size:13px;display:inline-flex;gap:6px;align-items:center}
+.chip button{border:0;background:none;color:var(--muted);cursor:pointer;padding:0;font-size:13px}
 .pick{display:grid;gap:4px;max-height:340px;overflow:auto;margin:8px 0}
 .pick label{display:flex;gap:8px;align-items:center;font-size:14px;padding:4px 2px}
 .pick label small{color:var(--muted)}
+.pick-h{font:600 11.5px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:8px 0 2px}
+.pick-h small{font-weight:400}
+.pick-tabs{flex-wrap:wrap;border-radius:14px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:10px;font-size:14px;z-index:20;max-width:calc(100% - 32px)}
 .msg{padding:12px 0;color:var(--muted)}
 .err{color:var(--warn)}
@@ -172,6 +183,10 @@ footer{font-size:12.5px;color:var(--muted)}
       <span class="seg" role="group" aria-label="Order"><button data-order="one">One show at a time</button><button data-order="rotate">Rotate shows</button></span>
       <label class="chk" id="rotWrap">Episodes per show in a row <input type="number" id="rotN" min="1" max="50"></label>
     </div>
+    <div class="label" style="margin-top:16px">Days off</div>
+    <div class="row"><label class="chk">From <input type="date" id="offFrom"></label><label class="chk">to <input type="date" id="offTo"></label><button class="btn sm" id="addOff" type="button">Add days off</button></div>
+    <div class="chips" id="offList" style="margin-top:8px"></div>
+    <label class="chk" style="margin-top:12px"><input type="checkbox" id="airing"> Plan episodes of airing shows for the day they come out</label>
     <div class="label" style="margin-top:16px">Time savers</div>
     <div class="row">
       <label class="chk"><input type="checkbox" id="skipOp"> Skip openings and endings, saving <input type="number" id="opMin" min="0" max="10" step="0.5" style="width:60px"> min an episode</label>
@@ -188,7 +203,8 @@ footer{font-size:12.5px;color:var(--muted)}
   </section>
 
   <section class="panel">
-    <div class="row" style="justify-content:space-between"><div class="label" style="margin:0">Day by day</div><button class="btn sm" id="replan" type="button" title="Start the plan from today, picking up from your Tracker progress">Replan from today</button></div>
+    <div class="row" style="justify-content:space-between"><div class="label" style="margin:0">Day by day</div><span class="row" style="gap:6px"><button class="btn sm" id="ics" type="button">Add to calendar</button><button class="btn sm" id="shareImg" type="button">Share image</button><button class="btn sm" id="replan" type="button" title="Start the plan from today, picking up from what you've watched">Replan from today</button></span></div>
+    <div id="progress" style="margin-top:10px"></div>
     <p class="muted" style="margin:6px 0 10px" id="planNote"></p>
     <div class="plan" id="plan"></div>
   </section>
@@ -249,10 +265,12 @@ function itemOf(m, from) {
  * s: mode "eps"|"time", amounts per weekday (0 = Sunday), which days you watch, start date, time savers and order. */
 const PKEY = "binge:plans";
 const defSettings = () => ({ mode: "eps", eps: [3, 3, 3, 3, 3, 3, 3], mins: [90, 90, 90, 90, 90, 90, 90], on: [true, true, true, true, true, true, true], custom: false,
-  start: today(), deadline: "", skipOp: false, opMin: 3, skipFill: false, speed: 1, order: "one", rotN: 2 });
-const newPlan = name => ({ name, items: [], s: defSettings(), done: {}, at: Date.now() });
+  start: today(), deadline: "", skipOp: false, opMin: 3, skipFill: false, speed: 1, order: "one", rotN: 2, off: [], airing: true });
+const newPlan = name => ({ name, items: [], s: defSettings(), done: {}, hist: { eps: 0, mins: 0, dates: [] }, at: Date.now() });
 let DB = store.get(PKEY, null);
 if (!DB || !DB.plans || !Object.keys(DB.plans).length) { DB = { current: "p1", plans: { p1: newPlan("My binge") } }; }
+// Plans saved before a setting existed get its default.
+for (const p of Object.values(DB.plans)) { p.s = Object.assign(defSettings(), p.s); p.done = p.done || {}; p.hist = p.hist || { eps: 0, mins: 0, dates: [] }; }
 const P = () => DB.plans[DB.current] || DB.plans[DB.current = Object.keys(DB.plans)[0]];
 function save() { store.set(PKEY, DB); }
 
@@ -272,7 +290,34 @@ function unitsOf(it, s) {
     if (fs && fs.has(ep)) continue;
     out.push({ it, ep, mins, weight, raw });
   }
+  // Still airing: the episodes that aren't out yet go in on the day they come out in the US (from the anime schedule).
+  if (s.airing && it.to >= it.avail) for (const r of upcomingOf(it)) if (r.ep >= it.from) out.push({ it, ep: r.ep, mins, weight, raw, rel: r.date, est: r.est });
   return out;
+}
+// Release days for the episodes of an airing show that aren't out yet: the schedule's timetable where it has one,
+// then weekly after that, up to the episode count.
+function upcomingOf(it) {
+  const T = TR(), sc = onSchedule(it);
+  if (!sc || !T || !T.nextRelease || !["RELEASING", "NOT_YET_RELEASED"].includes(it.status)) return [];
+  const nx = T.nextRelease(sc.show); if (!nx || !nx.ep) return [];
+  const known = new Map((sc.show.upcoming || []).filter(u => u.ep).map(u => [u.ep, u.at]));
+  const total = it.episodes || sc.show.episodes || (known.size ? Math.max(...known.keys()) : nx.ep);
+  const out = []; let at = nx.at, est = nx.est;
+  for (let ep = Math.max(nx.ep, it.avail + 1); ep <= total && out.length < 60; ep++) {
+    if (ep > nx.ep) { at += 7 * 864e5; est = true; }
+    out.push({ ep, date: iso(new Date(at)), est });
+  }
+  return out;
+}
+// Airing shows: count episodes that have come out since the show was added.
+function refreshAired(p) {
+  const T = TR(); if (!T || !T.nextRelease) return;
+  for (const it of p.items) {
+    if (it.status !== "RELEASING") continue;
+    const sc = onSchedule(it), nx = sc ? T.nextRelease(sc.show) : null;
+    const aired = nx && nx.ep ? nx.ep - (nx.out ? 0 : 1) : null;
+    if (aired && aired > it.avail) { if (it.to >= it.avail) it.to = aired; it.avail = aired; }
+  }
 }
 function allUnits(p) {
   const lists = p.items.map(it => unitsOf(it, p.s));
@@ -286,21 +331,26 @@ function allUnits(p) {
   return out;
 }
 function budget(s, dow) { return !s.on[dow] ? 0 : s.mode === "eps" ? (s.custom ? s.eps[dow] : s.eps[1]) : (s.custom ? s.mins[dow] : s.mins[1]); }
+const dayBudget = (s, d) => (s.off || []).includes(iso(d)) ? 0 : budget(s, d.getDay());
 function schedule(p) {
-  const s = p.s, units = allUnits(p), days = [];
-  let i = 0, d = parseIso(s.start) || new Date();
+  refreshAired(p);
+  const s = p.s, units = allUnits(p), days = [], pending = units.slice();
   if (![0, 1, 2, 3, 4, 5, 6].some(w => budget(s, w) > 0)) return { units, days, stuck: true };
-  for (let guard = 0; i < units.length && guard < 20000; guard++, d = addDays(d, 1)) {
-    const b = budget(s, d.getDay()); if (b <= 0) continue;
-    const day = { date: iso(d), units: [], mins: 0 };
+  let d = parseIso(s.start) || new Date();
+  for (let guard = 0; pending.length && guard < 20000; guard++, d = addDays(d, 1)) {
+    const b = dayBudget(s, d); if (b <= 0) continue;
+    const date = iso(d), day = { date, units: [], mins: 0 }, waiting = new Set();
     let used = 0;
-    while (i < units.length) {
-      const u = units[i], cost = s.mode === "eps" ? u.weight : u.mins;
+    for (let k = 0; k < pending.length; ) {
+      const u = pending[k];
+      // An episode that isn't out yet waits (and so does the rest of that show); other shows carry on meanwhile.
+      if (waiting.has(u.it) || (u.rel && u.rel > date)) { waiting.add(u.it); k++; continue; }
+      const cost = s.mode === "eps" ? u.weight : u.mins;
       // Always at least one thing a day; otherwise stop once the next one would go over (a little slack for time).
       if (day.units.length && used + cost > (s.mode === "eps" ? b : b * 1.05)) break;
-      day.units.push(u); used += cost; day.mins += u.mins; i++;
+      day.units.push(u); used += cost; day.mins += u.mins; pending.splice(k, 1);
     }
-    days.push(day);
+    if (day.units.length) days.push(day);
   }
   return { units, days };
 }
@@ -309,7 +359,7 @@ function runsOf(day) {
   const runs = [];
   for (const u of day.units) {
     const r = runs[runs.length - 1];
-    if (r && r.it === u.it && u.ep === r.to + 1) r.to = u.ep; else runs.push({ it: u.it, from: u.ep, to: u.ep });
+    if (r && r.it === u.it && u.ep === r.to + 1) { r.to = u.ep; r.rel = r.rel || u.rel; } else runs.push({ it: u.it, from: u.ep, to: u.ep, rel: u.rel });
   }
   return runs;
 }
@@ -370,6 +420,11 @@ function renderSettings() {
     : `<input type="number" id="hrs" min="0" max="24" value="${Math.floor(s.mins[1] / 60)}" aria-label="Hours a day"> h <input type="number" id="mns" min="0" max="59" step="5" value="${s.mins[1] % 60}" aria-label="Minutes a day"> min a day`;
   $("days").innerHTML = UI_DAYS.map(w => `<div class="day ${s.on[w] ? "on" : "off"}"><button type="button" data-dow="${w}" aria-pressed="${s.on[w]}">${DOW[w]}</button>${s.custom ? `<input type="number" data-amt="${w}" min="0" max="${s.mode === "eps" ? 200 : 1440}" value="${val(w)}" aria-label="${DOW[w]} ${unit}">` : ""}</div>`).join("");
   $("start").value = s.start; $("deadline").value = s.deadline || "";
+  $("airing").checked = s.airing !== false;
+  // Days off, grouped into runs of dates.
+  const off = [...(s.off || [])].sort(), runs = [];
+  for (const x of off) { const r = runs[runs.length - 1]; if (r && iso(addDays(parseIso(r[1]), 1)) === x) r[1] = x; else runs.push([x, x]); }
+  $("offList").innerHTML = runs.map(([a, b]) => `<span class="chip">${esc(fmtDate(parseIso(a)))}${a !== b ? ` – ${esc(fmtDate(parseIso(b)))}` : ""}<button type="button" data-unoff="${a}|${b}" aria-label="Remove these days off">✕</button></span>`).join("");
   $("skipOp").checked = s.skipOp; $("opMin").value = s.opMin; $("skipFill").checked = s.skipFill; $("speed").value = String(s.speed);
 }
 function renderResults(sched) {
@@ -391,28 +446,111 @@ function renderResults(sched) {
   }
   $("summary").innerHTML = html;
   // Finish-by: count your watch days up to the deadline and work out the pace you'd need.
-  const dl = parseIso(s.deadline), st = parseIso(s.start);
-  if (!dl || !st) { $("deadlineOut").innerHTML = ""; return; }
-  let n = 0; for (let d = new Date(st); d <= dl && n < 5000; d = addDays(d, 1)) if (s.on[d.getDay()]) n++;
-  if (!n) { $("deadlineOut").innerHTML = `<p class="callout">There are no watch days between your start date and that date.</p>`; return; }
-  const weight = units.reduce((a, u) => a + u.weight, 0);
-  const needEps = Math.ceil(weight / n), needMin = Math.ceil(mins / n / 5) * 5;
+  $("deadlineOut").innerHTML = premiereHtml(p, sched) + deadlineHtml(p, sched);
+}
+function deadlineHtml(p, sched) {
+  const s = p.s, need = needPace(p, sched); if (!need) return "";
+  if (!need.n) return `<p class="callout">There are no watch days between your start date and that date.</p>`;
   const ok = !sched.stuck && sched.days.length && sched.days[sched.days.length - 1].date <= s.deadline;
-  $("deadlineOut").innerHTML = `<div class="callout">${ok ? "✓ Your current pace finishes in time. " : ""}To finish by ${esc(fmtDate(dl, true))} you have <b>${n}</b> watch ${n === 1 ? "day" : "days"}: about <b>${needEps} ${needEps === 1 ? "episode" : "episodes"}</b> or <b>${fmtTime(needMin)}</b> a day.
-    <div class="row" style="margin-top:8px"><button class="btn sm" data-use="eps" data-v="${needEps}" type="button">Use ${needEps} episodes a day</button><button class="btn sm" data-use="time" data-v="${needMin}" type="button">Use ${fmtTime(needMin)} a day</button></div></div>`;
+  return `<div class="callout">${ok ? "✓ Your current pace finishes in time. " : ""}To finish by ${esc(fmtDate(parseIso(s.deadline), true))} you have <b>${need.n}</b> watch ${need.n === 1 ? "day" : "days"}: about <b>${need.eps} ${need.eps === 1 ? "episode" : "episodes"}</b> or <b>${fmtTime(need.min)}</b> a day.
+    <div class="row" style="margin-top:8px"><button class="btn sm" data-use="eps" data-v="${need.eps}" type="button">Use ${need.eps} ${need.eps === 1 ? "episode" : "episodes"} a day</button><button class="btn sm" data-use="time" data-v="${need.min}" type="button">Use ${fmtTime(need.min)} a day</button></div></div>`;
+}
+// Catch up before a premiere: a sequel on the anime schedule (this season or next) that follows a show in your plan.
+function premiereFor(p) {
+  if (!SEASONS) return null;
+  const ids = new Set(p.items.map(it => it.id)), mals = new Set(p.items.map(it => it.malId).filter(Boolean)), t = today();
+  let best = null;
+  for (const se of SEASONS) for (const sh of se.shows) {
+    if (!sh.premiere || sh.premiere <= t || ids.has(sh.id)) continue;
+    const chain = [...(sh.chain || (sh.first ? [sh.first] : []))];
+    if (!chain.some(f => ids.has(f.id) || (f.malId && mals.has(f.malId)))) continue;
+    if (!best || sh.premiere < best.premiere) best = { title: sh.title, premiere: sh.premiere, label: se.label };
+  }
+  return best;
+}
+function premiereHtml(p, sched) {
+  const pr = premiereFor(p); if (!pr) return "";
+  const before = iso(addDays(parseIso(pr.premiere), -1)), last = sched.days.length ? sched.days[sched.days.length - 1].date : null;
+  const set = p.s.deadline === before;
+  return `<div class="callout">🎬 <b>${esc(pr.title)}</b> premieres ${esc(parseIso(pr.premiere).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }))}. ${last && last < pr.premiere ? "Your current plan finishes before it." : last ? "Your current plan finishes after it starts." : ""}
+    ${set ? "" : `<div class="row" style="margin-top:8px"><button class="btn sm primary" data-deadline="${before}" type="button">Finish before it premieres</button></div>`}</div>`;
 }
 function renderPlan(sched) {
   const p = P(), t = today();
-  if (!sched.days.length) { $("plan").innerHTML = `<p class="msg">Your day-by-day plan shows up here.</p>`; $("planNote").textContent = ""; return; }
+  if (!sched.days.length) { $("plan").innerHTML = `<p class="msg">Your day-by-day plan shows up here.</p>`; $("planNote").textContent = ""; $("progress").innerHTML = ""; return; }
   const show = renderPlan.all ? sched.days : sched.days.slice(0, 21);
   const T = TR();
+  $("progress").innerHTML = progressHtml(p, sched);
   $("planNote").textContent = T && T.set ? "Check off a day when you've watched it; your Tracker progress moves forward to match." : "Check off a day when you've watched it.";
   $("plan").innerHTML = show.map((d, k) => {
     const dt = parseIso(d.date), done = !!p.done[d.date];
-    const what = runsOf(d).map(r => `<div>${esc(r.it.title)}${r.it.format === "MOVIE" || (r.it.avail || 1) <= 1 ? "" : ` — ${r.from === r.to ? `Episode ${r.from}` : `Episodes ${r.from}–${r.to}`}`}</div>`).join("");
+    const what = runsOf(d).map(r => `<div>${esc(r.it.title)}${r.it.format === "MOVIE" || ((r.it.avail || 1) <= 1 && !r.rel) ? "" : ` — ${r.from === r.to ? `Episode ${r.from}` : `Episodes ${r.from}–${r.to}`}`}${r.rel ? ` <span class="newep">${r.rel === d.date ? "comes out today" : "new"}</span>` : ""}</div>`).join("");
     return `<div class="pd ${d.date === t ? "today" : ""} ${done ? "done" : ""} ${!done && d.date < t ? "late" : ""}"><input type="checkbox" data-day="${d.date}" ${done ? "checked" : ""} aria-label="Watched ${esc(fmtDate(dt))}">
       <div class="dt">${esc(fmtDate(dt))}<small>${d.date === t ? "Today" : dt.toLocaleDateString("en-US", { weekday: "long" })}</small></div><div class="what">${what}</div><div class="tm">${fmtTime(d.mins)}</div></div>`;
   }).join("") + (sched.days.length > 21 ? `<div style="padding-top:10px"><button class="btn sm" id="allDays" type="button">${renderPlan.all ? "Show fewer days" : `Show all ${sched.days.length} days`}</button></div>` : "");
+}
+/* ---------- progress, ahead or behind ----------
+ * Checked days (plus anything already counted before a replan) are what you've watched. */
+function progressHtml(p, sched) {
+  const t = today(), h = p.hist || { eps: 0, mins: 0, dates: [] };
+  const doneDays = sched.days.filter(d => p.done[d.date]);
+  const doneEps = h.eps + doneDays.reduce((a, d) => a + d.units.length, 0), doneMin = h.mins + doneDays.reduce((a, d) => a + d.mins, 0);
+  const total = doneEps + sched.days.filter(d => !p.done[d.date]).reduce((a, d) => a + d.units.length, 0);
+  const missed = sched.days.filter(d => d.date < t && !p.done[d.date]);
+  const ahead = sched.days.filter(d => d.date > t && p.done[d.date]).length;
+  const left = sched.days.filter(d => !p.done[d.date]).length;
+  // Streak: planned watch days in a row, back from today (today counts once it's checked).
+  const all = [...new Set([...h.dates, ...sched.days.map(d => d.date)])].filter(x => x <= t).sort().reverse();
+  let streak = 0; for (const x of all) { if (h.dates.includes(x) || p.done[x]) streak++; else if (x === t) continue; else break; }
+  if (!doneEps && !missed.length) return "";
+  const pct = total ? Math.round(doneEps / total * 100) : 0;
+  let status = "";
+  if (missed.length) {
+    // Catch up to the day the episodes that are already out were planned to be done (airing ones keep their release days).
+    const backlog = sched.days.filter(d => d.units.some(u => !u.rel)), lastFinish = (backlog.length ? backlog : sched.days)[(backlog.length ? backlog : sched.days).length - 1].date;
+    status = `<div class="callout warn">You're <b>${missed.length} ${missed.length === 1 ? "day" : "days"} behind</b> (${missed.slice(0, 3).map(d => esc(fmtDate(parseIso(d.date)))).join(", ")}${missed.length > 3 ? "…" : ""} not checked off).
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-fix="push" type="button">Push everything back</button><button class="btn sm" data-fix="keep" data-until="${lastFinish}" type="button">Catch up by ${esc(fmtDate(parseIso(lastFinish)))}</button></div>
+      <div class="muted" style="margin-top:6px">Push back keeps your pace and finishes later. Catch up keeps your finish date and raises your daily amount.</div></div>`;
+  } else if (ahead) status = `<div class="callout">✓ You're <b>${ahead} watch ${ahead === 1 ? "day" : "days"} ahead</b> of plan.</div>`;
+  else if (doneEps) status = `<div class="callout">✓ You're on track.</div>`;
+  return `<div class="prog"><div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="row muted" style="margin-top:6px;gap:4px 14px"><span><b>${pct}%</b> done</span><span>${doneEps} of ${total} watched</span><span>${fmtTime(doneMin)} watched</span>${streak ? `<span>${streak}-day streak</span>` : ""}<span>${left} ${left === 1 ? "day" : "days"} left</span></div></div>${status}`;
+}
+// Start again from today with what you've watched so far (checked days and your Tracker progress).
+// keepUntil: keep that finish date by raising the daily amount; otherwise keep the pace and finish later.
+function replan(keepUntil) {
+  const p = P(), T = TR(), watched = new Map();
+  for (const d of SCHED.days) if (p.done[d.date]) {
+    for (const u of d.units) watched.set(u.it, Math.max(watched.get(u.it) || 0, u.ep));
+    p.hist.eps += d.units.length; p.hist.mins += d.mins; p.hist.dates.push(d.date);
+  }
+  for (const it of p.items) {
+    const e = T && T.entry ? T.entry(it.id) : null;
+    const w = Math.max(watched.get(it) || 0, e && e.status !== "COMPLETED" ? e.progress || 0 : 0);
+    if (w >= it.from) it.from = w + 1;
+  }
+  p.items = p.items.filter(it => it.from <= Math.max(it.to, it.status === "RELEASING" ? it.episodes || it.to : it.to));
+  for (const it of p.items) if (it.from > it.to) it.to = it.from - 1;  // airing: nothing out yet, only upcoming episodes
+  p.s.start = today(); p.done = {};
+  if (keepUntil) {
+    p.s.deadline = keepUntil; SCHED = schedule(p);
+    const need = needPace(p, SCHED);
+    // Catching up never lowers how much you watch a day.
+    if (need && need.n) { const cur = p.s.mode === "eps" ? p.s.eps[1] : p.s.mins[1]; p.s.custom = false;
+      if (p.s.mode === "eps") p.s.eps = p.s.eps.map(() => Math.max(need.eps, cur)); else p.s.mins = p.s.mins.map(() => Math.max(need.min, cur)); }
+    p.s.deadline = "";
+  }
+  save(); render();
+  toast(keepUntil ? "Caught up: new daily amount set" : "Plan moved to start today");
+}
+// The daily amount you'd need to finish by the plan's deadline.
+function needPace(p, sched) {
+  const s = p.s, dl = parseIso(s.deadline), st = parseIso(s.start); if (!dl || !st) return null;
+  let n = 0; for (let d = new Date(st); d <= dl && n < 5000; d = addDays(d, 1)) if (dayBudget(s, d) > 0 || (s.on[d.getDay()] && !(s.off || []).includes(iso(d)))) n++;
+  if (!n) return { n: 0 };
+  // Episodes that aren't out yet come when they come, so only the ones out now need a pace.
+  const units = sched.units.filter(u => !u.rel);
+  return { n, eps: Math.ceil(units.reduce((a, u) => a + u.weight, 0) / n), min: Math.ceil(units.reduce((a, u) => a + u.mins, 0) / n / 5) * 5 };
 }
 let SCHED = null;
 function render() {
@@ -453,16 +591,51 @@ $("results").addEventListener("click", async ev => {
   $("q").value = ""; $("results").innerHTML = "";
 });
 // Pick from your Tracker lists (Watching, Watchlist, Paused, Rewatching), starting after your progress.
-$("fromTracker").addEventListener("click", () => {
+// Pick from your Tracker lists, starting after your progress. Filter by list and sort; ticks are kept while you switch.
+const PICK_LISTS = ["CURRENT", "REPEATING", "PLANNING", "PAUSED", "COMPLETED", "DROPPED"];
+let pickList = store.get("binge:pick:list", "ALL"), pickSort = store.get("binge:pick:sort", "list");
+const picked = new Set();
+function renderTrackerPicker() {
   const T = TR(), pk = $("picker");
-  if (!pk.hidden && pk.dataset.kind === "tr") { pk.hidden = true; return; }
-  pk.dataset.kind = "tr"; pk.hidden = false;
   if (!T || !T.entries) { pk.innerHTML = `<p class="msg">Your Tracker lists are still loading. Try again in a moment.</p>`; return; }
-  const order = ["CURRENT", "REPEATING", "PLANNING", "PAUSED"], have = new Set(P().items.map(x => x.id));
-  const list = T.entries().filter(e => e.id > 0 && order.includes(e.status) && !have.has(e.id)).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || (a.title || "").localeCompare(b.title || ""));
-  if (!list.length) { pk.innerHTML = `<p class="msg">No shows on your Watching, Rewatching, Watchlist or Paused lists that aren't already in this plan.</p>`; return; }
-  pk.innerHTML = `<div class="pick">${list.map(e => `<label><input type="checkbox" value="${e.id}"> <span>${esc(e.title)} <small>· ${esc(T.LABELS[e.status])}${e.progress ? ` · ${e.progress}/${e.episodes || "?"}` : ""}</small></span></label>`).join("")}</div>
-    <div class="row"><button class="btn sm" id="pickAll" type="button">Select all</button><button class="btn sm primary" id="pickAdd" type="button">Add selected</button></div>`;
+  const have = new Set(P().items.map(x => x.id));
+  const pool = T.entries().filter(e => e.id > 0 && !have.has(e.id));
+  if (!pool.length) { pk.innerHTML = `<p class="msg">Nothing on your Tracker that isn't already in this plan.</p>`; return; }
+  const count = st => pool.filter(e => e.status === st).length;
+  // "All" means everything you could still binge: not Completed or Dropped (pick those lists to rewatch them).
+  const inView = e => pickList === "ALL" ? !["COMPLETED", "DROPPED"].includes(e.status) : e.status === pickList;
+  const left = e => Math.max(0, (e.episodes || e.aired || 0) - (e.status === "COMPLETED" ? 0 : e.progress || 0)) * (e.duration || 24);
+  const SORTS = {
+    list: (a, b) => PICK_LISTS.indexOf(a.status) - PICK_LISTS.indexOf(b.status) || (a.title || "").localeCompare(b.title || ""),
+    title: (a, b) => (a.title || "").localeCompare(b.title || ""),
+    shortest: (a, b) => left(a) - left(b),
+    longest: (a, b) => left(b) - left(a),
+    recent: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
+    score: (a, b) => (b.score || 0) - (a.score || 0) || (a.title || "").localeCompare(b.title || ""),
+  };
+  const list = pool.filter(inView).sort(SORTS[pickSort] || SORTS.list);
+  const tabs = [["ALL", "All", pool.filter(e => !["COMPLETED", "DROPPED"].includes(e.status)).length], ...PICK_LISTS.map(st => [st, T.LABELS[st], count(st)])].filter(([k, , n]) => k === "ALL" || n);
+  const row = e => `<label><input type="checkbox" value="${e.id}" ${picked.has(e.id) ? "checked" : ""}> <span>${esc(e.title)} <small>· ${esc(T.LABELS[e.status])}${e.progress && e.status !== "COMPLETED" ? ` · ${e.progress}/${e.episodes || "?"}` : ""}${left(e) ? ` · ${fmtTime(left(e))} ${e.status === "COMPLETED" ? "to rewatch" : "left"}` : ""}</small></span></label>`;
+  // Grouped under list headings when sorted by list and showing more than one list.
+  let body = "";
+  if (pickSort === "list" && pickList === "ALL") {
+    for (const st of PICK_LISTS) { const g = list.filter(e => e.status === st); if (g.length) body += `<div class="pick-h">${esc(T.LABELS[st])} <small>(${g.length})</small></div>${g.map(row).join("")}`; }
+  } else body = list.map(row).join("");
+  pk.innerHTML = `<div class="row" style="margin-top:10px"><span class="seg pick-tabs" role="group" aria-label="List">${tabs.map(([k, l, n]) => `<button type="button" data-plist="${k}" aria-pressed="${pickList === k}">${esc(l)} ${n}</button>`).join("")}</span>
+      <label class="chk">Sort <select id="pickSort"><option value="list">By list</option><option value="title">A–Z</option><option value="shortest">Shortest left</option><option value="longest">Longest left</option><option value="recent">Recently updated</option><option value="score">Your score</option></select></label></div>
+    <div class="pick">${body || `<p class="msg">Nothing in this list that isn't already in the plan.</p>`}</div>
+    <div class="row"><button class="btn sm" id="pickAll" type="button">Select all shown</button><button class="btn sm" id="pickNone" type="button">Clear</button><button class="btn sm primary" id="pickAdd" type="button">Add selected${picked.size ? ` (${picked.size})` : ""}</button></div>`;
+  $("pickSort").value = pickSort;
+}
+$("fromTracker").addEventListener("click", () => {
+  const pk = $("picker");
+  if (!pk.hidden && pk.dataset.kind === "tr") { pk.hidden = true; return; }
+  pk.dataset.kind = "tr"; pk.hidden = false; picked.clear();
+  renderTrackerPicker();
+});
+$("picker").addEventListener("change", ev => {
+  if (ev.target.id === "pickSort") { pickSort = ev.target.value; store.set("binge:pick:sort", pickSort); renderTrackerPicker(); return; }
+  if ($("picker").dataset.kind === "tr" && ev.target.type === "checkbox") { const id = Number(ev.target.value); if (ev.target.checked) picked.add(id); else picked.delete(id); const b = $("pickAdd"); if (b) b.textContent = `Add selected${picked.size ? ` (${picked.size})` : ""}`; }
 });
 // Pick a franchise you've opened on Watch Order: adds its essential entries in order.
 $("fromWO").addEventListener("click", () => {
@@ -484,10 +657,16 @@ async function addIds(ids, label) {
   } catch (e) { toast("Couldn't reach AniList: " + e.message); }
 }
 $("picker").addEventListener("click", async ev => {
-  if (ev.target.id === "pickAll") { $("picker").querySelectorAll("input[type=checkbox]").forEach(c => c.checked = true); return; }
+  const tab = ev.target.closest("[data-plist]");
+  if (tab) { pickList = tab.dataset.plist; store.set("binge:pick:list", pickList); renderTrackerPicker(); return; }
+  if (ev.target.id === "pickAll") { $("picker").querySelectorAll(".pick input[type=checkbox]").forEach(c => { c.checked = true; picked.add(Number(c.value)); }); renderTrackerPicker(); return; }
+  if (ev.target.id === "pickNone") { picked.clear(); renderTrackerPicker(); return; }
   if (ev.target.id === "pickAdd") {
-    const ids = [...$("picker").querySelectorAll("input:checked")].map(c => Number(c.value));
-    $("picker").hidden = true; await addIds(ids, "your Tracker"); return;
+    // Added in the order shown: by list, then the sort you picked.
+    const shownOrder = [...$("picker").querySelectorAll(".pick input[type=checkbox]")].map(c => Number(c.value));
+    const ids = [...shownOrder.filter(id => picked.has(id)), ...[...picked].filter(id => !shownOrder.includes(id))];
+    if (!ids.length) { toast("Tick some shows first"); return; }
+    $("picker").hidden = true; await addIds(ids, "your Tracker"); picked.clear(); return;
   }
   if (ev.target.id === "pickWO") {
     const sel = $("picker").querySelector("input:checked"); if (!sel) return;
@@ -571,6 +750,18 @@ document.addEventListener("click", ev => {
     save(); render(); toast("Pace updated"); return;
   }
   if (ev.target.id === "wlAll") { const T = TR(); if (T && T.set) { let n = 0; for (const it of P().items) if (!T.entry(it.id)) { T.set(it.id, { status: "PLANNING" }, mediaOf(it)); n++; } toast(`Added ${n} to your Tracker watchlist`); changed(); } return; }
+  if (ev.target.id === "addOff") {
+    const a = parseIso($("offFrom").value), b = parseIso($("offTo").value) || a; if (!a) { toast("Pick a date first"); return; }
+    const s = S(), set = new Set(s.off || []);
+    for (let d = new Date(a <= b ? a : b), n = 0; d <= (a <= b ? b : a) && n < 400; d = addDays(d, 1), n++) set.add(iso(d));
+    s.off = [...set].sort(); $("offFrom").value = $("offTo").value = ""; save(); render(); return;
+  }
+  const uo = ev.target.closest("[data-unoff]");
+  if (uo) { const [a, b] = uo.dataset.unoff.split("|"); S().off = (S().off || []).filter(x => x < a || x > b); save(); render(); return; }
+  const dl = ev.target.closest("[data-deadline]"); if (dl) { S().deadline = dl.dataset.deadline; save(); render(); toast("Deadline set: finish before the premiere"); return; }
+  const fx = ev.target.closest("[data-fix]"); if (fx) { replan(fx.dataset.fix === "keep" ? fx.dataset.until : null); return; }
+  if (ev.target.id === "ics") { downloadIcs(); return; }
+  if (ev.target.id === "shareImg") { shareImage(ev.target); return; }
   if (ev.target.id === "allDays") { renderPlan.all = !renderPlan.all; renderPlan(SCHED); }
 });
 document.addEventListener("change", ev => {
@@ -582,6 +773,7 @@ document.addEventListener("change", ev => {
   else if (t.id === "start") s.start = t.value || today();
   else if (t.id === "deadline") s.deadline = t.value;
   else if (t.id === "skipOp") s.skipOp = t.checked;
+  else if (t.id === "airing") s.airing = t.checked;
   else if (t.id === "opMin") s.opMin = Math.min(10, Math.max(0, Number(t.value) || 0));
   else if (t.id === "skipFill") s.skipFill = t.checked;
   else if (t.id === "speed") s.speed = Number(t.value) || 1;
@@ -613,14 +805,62 @@ $("plan").addEventListener("change", ev => {
   }
   renderPlan(SCHED); renderQueue(SCHED);
 });
-// Replan from today: each show picks up after your Tracker progress, and the plan starts today.
-$("replan").addEventListener("click", () => {
-  const p = P(), T = TR();
-  for (const it of p.items) { const e = T && T.entry ? T.entry(it.id) : null; if (e && e.progress) it.from = Math.min(e.progress + 1, it.to); }
-  p.items = p.items.filter(it => { const e = T && T.entry ? T.entry(it.id) : null; return !(e && e.status === "COMPLETED" && !(e.progress < it.to)); });
-  p.s.start = today(); p.done = {};
-  save(); render(); toast("Replanned from today");
-});
+// Replan from today: each show picks up after what you've watched, and the plan starts today.
+$("replan").addEventListener("click", () => replan(null));
+
+/* ---------- calendar ----------
+ * A calendar file with one all-day event per watch day still to do, listing what to watch. */
+function downloadIcs() {
+  const p = P(); if (!SCHED || !SCHED.days.length) { toast("Add some anime first"); return; }
+  const esc2 = t => String(t).replace(/[\\,;]/g, m => "\\" + m).replace(/\n/g, "\\n");
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Blake's Sites//Binge Calculator//EN", "CALSCALE:GREGORIAN", `X-WR-CALNAME:${esc2(p.name)}`];
+  for (const d of SCHED.days) {
+    if (p.done[d.date]) continue;
+    const runs = runsOf(d), txt = runs.map(r => `${r.it.title}${r.it.format === "MOVIE" ? "" : ` ${r.from === r.to ? `ep ${r.from}` : `eps ${r.from}–${r.to}`}`}`);
+    const dt = d.date.replace(/-/g, ""), next = iso(addDays(parseIso(d.date), 1)).replace(/-/g, "");
+    lines.push("BEGIN:VEVENT", `UID:binge-${DB.current}-${dt}@eonicmystic.github.io`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${dt}`, `DTEND;VALUE=DATE:${next}`,
+      `SUMMARY:${esc2(`Binge: ${txt.join(", ")}`.slice(0, 150))}`, `DESCRIPTION:${esc2(`${txt.join("\n")}\n${fmtTime(d.mins)}\n\nhttps://eonicmystic.github.io/anime-binge-calculator/`)}`, "TRANSP:TRANSPARENT", "END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  const blob = new Blob([lines.join("\r\n")], { type: "text/calendar" }), a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `${p.name.replace(/[^\w -]+/g, "").trim() || "binge"}.ics`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast("Calendar file downloaded. Open it to add the days to your calendar.");
+}
+
+/* ---------- share image ---------- */
+async function shareImage(btn) {
+  const p = P(); if (!SCHED || !SCHED.units.length) { toast("Add some anime first"); return; }
+  const W = 1080, rowH = 70, rows = p.items.slice(0, 12), H = 380 + rows.length * rowH + (p.items.length > 12 ? 50 : 0) + 80;
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"), F = "Inter, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const bg = x.createLinearGradient(0, 0, W, H); bg.addColorStop(0, "#0d121d"); bg.addColorStop(1, "#141c30"); x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  const fit = (t, max, size, weight) => { let fs = size; x.font = `${weight} ${fs}px ${F}`; while (x.measureText(t).width > max && fs > size * 0.55) { fs -= 2; x.font = `${weight} ${fs}px ${F}`; } if (x.measureText(t).width > max) { while (t.length > 3 && x.measureText(t + "…").width > max) t = t.slice(0, -1); t += "…"; } return t; };
+  x.fillStyle = "#7d9bff"; x.font = `700 30px ${F}`; x.fillText("BINGE PLAN", 72, 100);
+  x.fillStyle = "#e8ecf5"; x.fillText(fit(p.name, W - 144, 72, 800), 72, 185);
+  const mins = SCHED.units.reduce((a, u) => a + u.mins, 0), last = SCHED.days[SCHED.days.length - 1];
+  const s = p.s, pace = s.mode === "eps" ? `${s.custom ? "custom" : s.eps[1]} eps a day` : `${s.custom ? "custom" : fmtTime(s.mins[1])} a day`;
+  x.fillStyle = "#99a2b8"; x.font = `500 32px ${F}`;
+  x.fillText(`${fmtTime(mins)} · ${SCHED.units.length} episodes · ${SCHED.days.length} watch days`, 72, 250);
+  x.fillText(`${pace} · done ${last ? fmtDate(parseIso(last.date), true) : "?"}`, 72, 298);
+  let y = 380;
+  rows.forEach((it, i) => {
+    const u = unitsOf(it, s), m = u.reduce((a, q) => a + q.mins, 0);
+    x.fillStyle = "#1d2539"; x.beginPath(); x.roundRect(60, y - 46, W - 120, 60, 12); x.fill();
+    x.fillStyle = "#7d9bff"; x.font = `700 26px ${F}`; x.fillText(String(i + 1), 84, y - 6);
+    x.fillStyle = "#e8ecf5"; x.fillText(fit(it.title, 600, 28, 600), 130, y - 6);
+    x.fillStyle = "#99a2b8"; x.font = `500 24px ${F}`; const r = `${it.format === "MOVIE" ? "Movie" : `Eps ${it.from}–${u.length ? u[u.length - 1].ep : it.to}`} · ${fmtTime(m)}`;
+    x.fillText(r, W - 84 - x.measureText(r).width, y - 6);
+    y += rowH;
+  });
+  if (p.items.length > 12) { x.fillStyle = "#99a2b8"; x.font = `500 26px ${F}`; x.fillText(`and ${p.items.length - 12} more`, 72, y); y += 50; }
+  x.fillStyle = "#5fd08f"; x.font = `600 26px ${F}`; x.fillText("eonicmystic.github.io/anime-binge-calculator", 72, H - 60);
+  const blob = await new Promise(r => c.toBlob(r, "image/png")), file = new File([blob], "binge-plan.png", { type: "image/png" });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: p.name }); return; } } catch (e) { if (e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "binge-plan.png"; document.body.appendChild(a); a.click(); a.remove();
+  toast("Image downloaded");
+}
 
 /* ---------- plans: switch, new, rename, delete, share ---------- */
 $("planSel").addEventListener("change", () => { DB.current = $("planSel").value; save(); renderPlan.all = false; render(); });
@@ -641,7 +881,7 @@ $("delYes").addEventListener("click", () => {
 // Share link: the plan's shows, episode ranges and settings packed into the link (no checkmarks).
 function packPlan(p) {
   const s = p.s;
-  return { n: p.name, i: p.items.map(it => [it.id, it.from, it.to]), s: { m: s.mode, e: s.eps, t: s.mins, o: s.on.map(Number).join(""), c: +s.custom, st: s.start, dl: s.deadline || "", so: +s.skipOp, om: s.opMin, sf: +s.skipFill, sp: s.speed, or: s.order, rn: s.rotN } };
+  return { n: p.name, i: p.items.map(it => [it.id, it.from, it.to]), s: { m: s.mode, e: s.eps, t: s.mins, o: s.on.map(Number).join(""), c: +s.custom, st: s.start, dl: s.deadline || "", so: +s.skipOp, om: s.opMin, sf: +s.skipFill, sp: s.speed, or: s.order, rn: s.rotN, off: s.off || [], ai: s.airing === false ? 0 : 1 } };
 }
 const b64 = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64 = str => decodeURIComponent(escape(atob(str.replace(/-/g, "+").replace(/_/g, "/"))));
@@ -656,7 +896,7 @@ async function openShared(code) {
   let d; try { d = JSON.parse(unb64(code)); } catch (e) { toast("That share link is broken."); return; }
   const id = "p" + Date.now().toString(36), p = newPlan(d.n || "Shared plan"), s = d.s || {};
   Object.assign(p.s, { mode: s.m === "time" ? "time" : "eps", eps: s.e || p.s.eps, mins: s.t || p.s.mins, on: s.o ? s.o.split("").map(x => x === "1") : p.s.on, custom: !!s.c,
-    start: s.st || today(), deadline: s.dl || "", skipOp: !!s.so, opMin: s.om ?? 3, skipFill: !!s.sf, speed: s.sp || 1, order: s.or === "rotate" ? "rotate" : "one", rotN: s.rn || 2 });
+    start: s.st || today(), deadline: s.dl || "", skipOp: !!s.so, opMin: s.om ?? 3, skipFill: !!s.sf, speed: s.sp || 1, order: s.or === "rotate" ? "rotate" : "one", rotN: s.rn || 2, off: Array.isArray(s.off) ? s.off : [], airing: s.ai !== 0 });
   DB.plans[id] = p; DB.current = id; save(); render();
   try {
     const ranges = new Map((d.i || []).map(([x, f, t]) => [x, [f, t]]));
@@ -669,7 +909,9 @@ async function openShared(code) {
 async function takeIncoming() {
   const inc = store.get("binge:incoming", null); if (!inc) return;
   try { localStorage.removeItem("binge:incoming"); } catch (e) {}
-  const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(inc.name || "Watch Order binge"); DB.current = id; save(); render();
+  const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(inc.name || "Watch Order binge"); DB.current = id;
+  if (inc.deadline) DB.plans[id].s.deadline = inc.deadline;
+  save(); render();
   await addIds(inc.ids || [], inc.name);
 }
 function route() {
