@@ -110,6 +110,11 @@ input[type=number]{width:72px}
 .pd.today{background:var(--accent-soft);margin:0 -10px;padding-left:10px;padding-right:10px;border-radius:8px}
 .pd.done .what{text-decoration:line-through;color:var(--muted)}
 .pd.late .dt{color:var(--warn)}
+.q.fin{opacity:.6}
+.q .sb{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px;max-width:260px}
+.q .sb i{display:block;height:100%;background:var(--good)}
+.epbtn{border:1px solid var(--good);background:var(--good-soft);color:var(--good);font-weight:600;font-size:13px;border-radius:999px;padding:5px 12px;cursor:pointer}
+.donetag{font:600 11px var(--mono);text-transform:uppercase;color:var(--good)}
 .newep{font:600 10.5px var(--mono);text-transform:uppercase;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:4px;white-space:nowrap}
 .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--good);border-radius:4px}
@@ -149,6 +154,8 @@ footer{font-size:12.5px;color:var(--muted)}
       <button class="btn sm" id="sharePlan" type="button">Share link</button>
       <button class="btn sm" id="delPlan" type="button">Delete</button>
     </div>
+    <div class="row" style="margin-top:10px"><span class="muted">Kind</span><span class="seg" role="group" aria-label="Kind of binge"><button type="button" data-type="plan">Planner</button><button type="button" data-type="simple">Simple</button></span><span class="muted" id="typeNote"></span></div>
+    <div class="row" id="newRow" hidden style="margin-top:10px"><span class="muted">New binge:</span><button class="btn sm" data-newtype="plan" type="button">Planner</button><button class="btn sm" data-newtype="simple" type="button">Simple</button><button class="btn sm" id="newCancel" type="button">Cancel</button></div>
     <div class="row" id="renameRow" hidden style="margin-top:10px"><input type="text" id="renameIn" maxlength="60" aria-label="Plan name"><button class="btn sm primary" id="renameOk" type="button">Save</button></div>
     <div class="row" id="delRow" hidden style="margin-top:10px"><span class="muted">Delete this plan?</span><button class="btn sm" id="delYes" type="button">Delete</button><button class="btn sm" id="delNo" type="button">Keep</button></div>
     <div class="row" id="shareRow" hidden style="margin-top:10px"><input type="text" id="shareIn" readonly style="flex:1;min-width:0" aria-label="Share link"><button class="btn sm" id="copyShare" type="button">Copy</button></div>
@@ -164,12 +171,18 @@ footer{font-size:12.5px;color:var(--muted)}
     <div id="picker" hidden></div>
   </section>
 
+  <section class="panel" id="simplePanel" hidden>
+    <div class="label">How long it takes</div>
+    <div class="row">If you watch <span id="sPace"></span> a day</div>
+    <div id="sOut" style="margin-top:12px"></div>
+  </section>
+
   <section class="panel">
     <div class="row" style="justify-content:space-between;margin-bottom:10px"><div class="label" id="queueLabel" style="margin:0">Your binge</div><span id="queueTools"></span></div>
     <div id="queue"></div>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="howPanel">
     <div class="label">How you watch</div>
     <div class="row">
       <span class="seg" role="group" aria-label="Pace"><button data-mode="eps">Episodes a day</button><button data-mode="time">Time a day</button></span>
@@ -202,7 +215,7 @@ footer{font-size:12.5px;color:var(--muted)}
     <div id="deadlineOut"></div>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="dayPanel">
     <div class="row" style="justify-content:space-between"><div class="label" style="margin:0">Day by day</div><span class="row" style="gap:6px"><button class="btn sm" id="ics" type="button">Add to calendar</button><button class="btn sm" id="shareImg" type="button">Share image</button><button class="btn sm" id="replan" type="button" title="Start the plan from today, picking up from what you've watched">Replan from today</button></span></div>
     <div id="progress" style="margin-top:10px"></div>
     <p class="muted" style="margin:6px 0 10px" id="planNote"></p>
@@ -266,11 +279,11 @@ function itemOf(m, from) {
 const PKEY = "binge:plans";
 const defSettings = () => ({ mode: "eps", eps: [3, 3, 3, 3, 3, 3, 3], mins: [90, 90, 90, 90, 90, 90, 90], on: [true, true, true, true, true, true, true], custom: false,
   start: today(), deadline: "", skipOp: false, opMin: 3, skipFill: false, speed: 1, order: "one", rotN: 2, off: [], airing: true });
-const newPlan = name => ({ name, items: [], s: defSettings(), done: {}, hist: { eps: 0, mins: 0, dates: [] }, at: Date.now() });
+const newPlan = (name, type) => ({ name, type: type || "plan", items: [], s: defSettings(), done: {}, hist: { eps: 0, mins: 0, dates: [] }, at: Date.now() });
 let DB = store.get(PKEY, null);
 if (!DB || !DB.plans || !Object.keys(DB.plans).length) { DB = { current: "p1", plans: { p1: newPlan("My binge") } }; }
 // Plans saved before a setting existed get its default.
-for (const p of Object.values(DB.plans)) { p.s = Object.assign(defSettings(), p.s); p.done = p.done || {}; p.hist = p.hist || { eps: 0, mins: 0, dates: [] }; }
+for (const p of Object.values(DB.plans)) { p.type = p.type || "plan"; p.s = Object.assign(defSettings(), p.s); p.done = p.done || {}; p.hist = p.hist || { eps: 0, mins: 0, dates: [] }; }
 const P = () => DB.plans[DB.current] || DB.plans[DB.current = Object.keys(DB.plans)[0]];
 function save() { store.set(PKEY, DB); }
 
@@ -286,7 +299,8 @@ function unitsOf(it, s) {
   const out = [], fs = s.skipFill ? fillerSet(it) : null, raw = rawMin(it);
   const save = s.skipOp && it.format !== "MOVIE" && raw >= 10 ? Math.min(s.opMin, raw - 2) : 0;
   const mins = (raw - save) / s.speed, weight = it.format === "MOVIE" ? Math.max(1, Math.round(raw / 24)) : 1;
-  for (let ep = it.from; ep <= it.to; ep++) {
+  // Episodes ticked off in Simple mode count as watched if you switch this binge to Planner.
+  for (let ep = Math.max(it.from, (it.seen ?? 0) + 1); ep <= it.to; ep++) {
     if (fs && fs.has(ep)) continue;
     out.push({ it, ep, mins, weight, raw });
   }
@@ -364,6 +378,48 @@ function runsOf(day) {
   return runs;
 }
 
+/* ---------- simple binge ----------
+ * No calendar or order: each show with how much is left and a button to tick off the next episode,
+ * and how long the rest takes at one daily amount. "seen" is how far you've got in this binge. */
+const seenOf = it => Math.min(it.to, Math.max(it.from - 1, it.seen ?? it.from - 1));
+const leftEps = it => Math.max(0, it.to - seenOf(it));
+const leftMin = it => leftEps(it) * rawMin(it);
+function renderSimple() {
+  const p = P(), s = p.s;
+  $("sPace").innerHTML = `<span class="seg" role="group" aria-label="Pace"><button type="button" data-mode="eps" aria-pressed="${s.mode === "eps"}">Episodes</button><button type="button" data-mode="time" aria-pressed="${s.mode === "time"}">Time</button></span> ` +
+    (s.mode === "eps" ? `<input type="number" id="sAmt" min="1" max="200" value="${s.eps[1]}" aria-label="Episodes a day"> episodes`
+      : `<input type="number" id="sHrs" min="0" max="24" value="${Math.floor(s.mins[1] / 60)}" aria-label="Hours a day"> h <input type="number" id="sMns" min="0" max="59" step="5" value="${s.mins[1] % 60}" aria-label="Minutes a day"> min`);
+  const items = p.items, eps = items.reduce((a, it) => a + leftEps(it), 0), mins = items.reduce((a, it) => a + leftMin(it), 0);
+  const allEps = items.reduce((a, it) => a + (it.to - it.from + 1), 0), done = allEps - eps;
+  if (!items.length) { $("sOut").innerHTML = `<p class="msg">Add some anime to see how long it takes.</p>`; return; }
+  if (!eps) { $("sOut").innerHTML = `<div class="callout">✓ All done. You finished all ${allEps} episodes.</div>`; return; }
+  // Movies count by length when you go by episodes (a 2-hour movie is about 5 episodes).
+  const weight = items.reduce((a, it) => a + leftEps(it) * (it.format === "MOVIE" ? Math.max(1, Math.round(rawMin(it) / 24)) : 1), 0);
+  const days = s.mode === "eps" ? Math.ceil(weight / Math.max(1, s.eps[1])) : Math.ceil(mins / Math.max(5, s.mins[1]));
+  const fin = addDays(new Date(), days - 1);
+  $("sOut").innerHTML = `<div class="big">
+      <div class="stat"><b>${fmtTime(mins)}</b><span>left to watch${mins >= 2880 ? ` · ${(mins / 1440).toFixed(1)} days nonstop` : ""}</span></div>
+      <div class="stat"><b>${eps}</b><span>${eps === 1 ? "episode" : "episodes"} left${done ? ` · ${done} done` : ""}</span></div>
+      <div class="stat"><b>${days}</b><span>${days === 1 ? "day" : "days"} to finish</span></div>
+      <div class="stat"><b>${esc(fmtDate(fin, fin.getFullYear() !== new Date().getFullYear()))}</b><span>finish date if you start today</span></div></div>
+    ${done ? `<div class="bar" style="margin-top:12px"><i style="width:${Math.round(done / allEps * 100)}%"></i></div><p class="muted" style="margin:6px 0 0">${Math.round(done / allEps * 100)}% done</p>` : ""}`;
+}
+function simpleRow(it, i, T) {
+  const e = T && T.entry ? T.entry(it.id) : null, seen = seenOf(it), total = it.to - it.from + 1, did = seen - it.from + 1, fin = !leftEps(it);
+  const next = seen + 1, movie = it.format === "MOVIE";
+  const airing = it.status === "RELEASING" ? ` · ${it.episodes ? `${it.episodes - it.avail} more still airing` : "still airing"}` : "";
+  const single = movie || (it.avail || 1) <= 1;
+  return `<div class="q ${fin ? "fin" : ""}" data-i="${i}">${it.cover ? `<img src="${esc(it.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}
+    <div><div class="t"><a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.title)}</a></div>
+      <div class="meta">${esc(FORMAT[it.format] || it.format || "")}${single ? "" : ` · Episodes <input type="number" data-from min="1" max="${it.avail}" value="${it.from}" aria-label="From episode"> to <input type="number" data-to min="1" max="${it.avail}" value="${it.to}" aria-label="To episode"> of ${it.episodes || "?"}`}${esc(airing)}</div>
+      <div class="meta"><span>${fin ? `<span class="donetag">✓ Finished</span>` : `${leftEps(it)} ${leftEps(it) === 1 ? (movie ? "movie" : "episode") : "episodes"} left · ${fmtTime(leftMin(it))}`}</span>${!single ? `<span>${did}/${total} watched</span>` : ""}${e ? `<span>On your Tracker: ${esc(T.LABELS[e.status])} ${e.progress || 0}/${e.episodes || "?"}</span>` : ""}</div>
+      ${!single ? `<div class="sb"><i style="width:${total ? Math.round(did / total * 100) : 0}%"></i></div>` : ""}
+      <div class="meta" style="margin-top:8px">${fin ? "" : `<button class="epbtn" data-epdone type="button">✓ ${movie ? "Watched" : `Ep ${next}`}</button>`}${did > 0 ? `<button class="btn sm" data-epundo type="button">Undo</button>` : ""}</div>
+      ${linkBits(it, e, T)}
+    </div>
+    <div class="side"><button class="ib" data-rm type="button" aria-label="Remove">✕</button></div></div>`;
+}
+
 /* ---------- render ---------- */
 function renderPlans() {
   $("planSel").innerHTML = Object.entries(DB.plans).sort((a, b) => a[1].at - b[1].at).map(([id, p]) => `<option value="${id}" ${id === DB.current ? "selected" : ""}>${esc(p.name)}</option>`).join("");
@@ -374,6 +430,12 @@ function renderQueue(sched) {
   const Tq = TR(), notOn = Tq && Tq.entry ? p.items.filter(it => !Tq.entry(it.id)) : [];
   $("queueTools").innerHTML = notOn.length > 1 ? `<button class="btn sm" id="wlAll" type="button">+ Add ${notOn.length} to Tracker watchlist</button>` : "";
   if (!p.items.length) { $("queue").innerHTML = `<p class="msg">Nothing here yet. Search above, or add shows from your Tracker lists or a Watch Order franchise.</p>`; return; }
+  if (p.type === "simple") {
+    // Unfinished first, in the order you added them; finished ones drop to the bottom.
+    const T = TR(), idx = p.items.map((it, i) => [it, i]).sort((a, b) => (!leftEps(a[0])) - (!leftEps(b[0])) || a[1] - b[1]);
+    $("queue").innerHTML = idx.map(([it, i]) => simpleRow(it, i, T)).join("");
+    return;
+  }
   // When each show is finished in the plan.
   const lastDay = new Map();
   for (const d of sched.days) for (const u of d.units) lastDay.set(u.it, d.date);
@@ -555,10 +617,15 @@ function needPace(p, sched) {
 let SCHED = null;
 function render() {
   renderPlans(); renderSettings();
+  const simple = P().type === "simple";
+  document.querySelectorAll("[data-type]").forEach(b => b.setAttribute("aria-pressed", b.dataset.type === P().type));
+  $("typeNote").textContent = simple ? "Tick off episodes as you go, and see how long the rest takes." : "A day-by-day plan with dates, order and time savers.";
+  $("simplePanel").hidden = !simple; $("howPanel").hidden = $("resultsPanel").hidden = $("dayPanel").hidden = simple;
+  if (simple) renderSimple();
   SCHED = schedule(P());
   renderQueue(SCHED); renderResults(SCHED); renderPlan(SCHED);
 }
-function changed() { save(); SCHED = schedule(P()); renderQueue(SCHED); renderResults(SCHED); renderPlan(SCHED); }
+function changed() { save(); SCHED = schedule(P()); renderQueue(SCHED); if (P().type === "simple") renderSimple(); else { renderResults(SCHED); renderPlan(SCHED); } }
 
 /* ---------- adding anime ---------- */
 function addMedia(list, fromOf) {
@@ -718,6 +785,13 @@ $("queue").addEventListener("click", async ev => {
   const row = ev.target.closest("[data-i]"); if (!row) return;
   const p = P(), i = Number(row.dataset.i);
   if (ev.target.closest("[data-rm]")) { p.items.splice(i, 1); changed(); return; }
+  if (ev.target.closest("[data-epdone]")) {
+    const it = p.items[i]; it.seen = seenOf(it) + 1;
+    // Your Tracker moves forward to match (and the show goes to Watching if it isn't there yet).
+    const T = TR(); if (T && T.set) { const e = T.entry(it.id); if (!e || (e.progress || 0) < it.seen || e.status === "COMPLETED") T.set(it.id, { progress: it.seen }, mediaOf(it)); }
+    changed(); if (!leftEps(it)) toast(`✓ Finished ${it.title}`); return;
+  }
+  if (ev.target.closest("[data-epundo]")) { const it = p.items[i]; it.seen = Math.max(it.from - 1, seenOf(it) - 1); changed(); toast("Undone (your Tracker progress isn't changed)"); return; }
   if (ev.target.closest("[data-wl]")) { const T = TR(), it = p.items[i]; if (T && T.set) { T.set(it.id, { status: "PLANNING" }, mediaOf(it)); toast(`Added ${it.title} to your Tracker watchlist`); changed(); } return; }
   const fo = ev.target.closest("[data-follow]");
   if (fo) { const T = TR(); if (T && T.setFollowing) { const on = !T.isFollowing(fo.dataset.follow, fo.dataset.sid); T.setFollowing(fo.dataset.follow, fo.dataset.sid, on); toast(on ? "Following on the schedule" : "Unfollowed"); changed(); } return; }
@@ -766,7 +840,9 @@ document.addEventListener("click", ev => {
 });
 document.addEventListener("change", ev => {
   const s = S(), t = ev.target;
-  if (t.id === "amt") { const v = Math.max(1, Math.round(Number(t.value)) || 1); s.eps = s.eps.map(() => v); }
+  if (t.id === "sAmt") { const v = Math.max(1, Math.round(Number(t.value)) || 1); s.eps = s.eps.map(() => v); }
+  else if (t.id === "sHrs" || t.id === "sMns") { const v = Math.max(5, (Number($("sHrs").value) || 0) * 60 + (Number($("sMns").value) || 0)); s.mins = s.mins.map(() => v); }
+  else if (t.id === "amt") { const v = Math.max(1, Math.round(Number(t.value)) || 1); s.eps = s.eps.map(() => v); }
   else if (t.id === "hrs" || t.id === "mns") { const v = Math.max(5, (Number($("hrs").value) || 0) * 60 + (Number($("mns").value) || 0)); s.mins = s.mins.map(() => v); }
   else if (t.matches("[data-amt]")) { const w = Number(t.dataset.amt), v = Math.max(0, Math.round(Number(t.value)) || 0); if (s.mode === "eps") s.eps[w] = v; else s.mins[w] = v; }
   else if (t.id === "custom") s.custom = t.checked;
@@ -864,9 +940,16 @@ async function shareImage(btn) {
 
 /* ---------- plans: switch, new, rename, delete, share ---------- */
 $("planSel").addEventListener("change", () => { DB.current = $("planSel").value; save(); renderPlan.all = false; render(); });
-$("newPlan").addEventListener("click", () => {
-  const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(`Binge ${Object.keys(DB.plans).length + 1}`); DB.current = id; save(); render();
-  $("renameRow").hidden = false; $("renameIn").value = P().name; $("renameIn").select();
+$("newPlan").addEventListener("click", () => { $("newRow").hidden = !$("newRow").hidden; });
+$("newCancel").addEventListener("click", () => { $("newRow").hidden = true; });
+document.addEventListener("click", ev => {
+  const nt = ev.target.closest("[data-newtype]");
+  if (nt) {
+    const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(`Binge ${Object.keys(DB.plans).length + 1}`, nt.dataset.newtype); DB.current = id;
+    $("newRow").hidden = true; save(); render(); $("renameRow").hidden = false; $("renameIn").value = P().name; $("renameIn").select(); return;
+  }
+  // Switch this binge between Planner and Simple (your shows and progress stay).
+  const ty = ev.target.closest("[data-type]"); if (ty) { P().type = ty.dataset.type; save(); render(); }
 });
 $("renamePlan").addEventListener("click", () => { $("renameRow").hidden = !$("renameRow").hidden; $("renameIn").value = P().name; $("renameIn").focus(); });
 $("renameOk").addEventListener("click", () => { const v = $("renameIn").value.trim(); if (v) { P().name = v; save(); renderPlans(); } $("renameRow").hidden = true; });
@@ -881,7 +964,7 @@ $("delYes").addEventListener("click", () => {
 // Share link: the plan's shows, episode ranges and settings packed into the link (no checkmarks).
 function packPlan(p) {
   const s = p.s;
-  return { n: p.name, i: p.items.map(it => [it.id, it.from, it.to]), s: { m: s.mode, e: s.eps, t: s.mins, o: s.on.map(Number).join(""), c: +s.custom, st: s.start, dl: s.deadline || "", so: +s.skipOp, om: s.opMin, sf: +s.skipFill, sp: s.speed, or: s.order, rn: s.rotN, off: s.off || [], ai: s.airing === false ? 0 : 1 } };
+  return { n: p.name, ty: p.type === "simple" ? "s" : "p", i: p.items.map(it => [it.id, it.from, it.to, seenOf(it)]), s: { m: s.mode, e: s.eps, t: s.mins, o: s.on.map(Number).join(""), c: +s.custom, st: s.start, dl: s.deadline || "", so: +s.skipOp, om: s.opMin, sf: +s.skipFill, sp: s.speed, or: s.order, rn: s.rotN, off: s.off || [], ai: s.airing === false ? 0 : 1 } };
 }
 const b64 = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64 = str => decodeURIComponent(escape(atob(str.replace(/-/g, "+").replace(/_/g, "/"))));
@@ -894,14 +977,14 @@ $("copyShare").addEventListener("click", async () => {
 });
 async function openShared(code) {
   let d; try { d = JSON.parse(unb64(code)); } catch (e) { toast("That share link is broken."); return; }
-  const id = "p" + Date.now().toString(36), p = newPlan(d.n || "Shared plan"), s = d.s || {};
+  const id = "p" + Date.now().toString(36), p = newPlan(d.n || "Shared plan", d.ty === "s" ? "simple" : "plan"), s = d.s || {};
   Object.assign(p.s, { mode: s.m === "time" ? "time" : "eps", eps: s.e || p.s.eps, mins: s.t || p.s.mins, on: s.o ? s.o.split("").map(x => x === "1") : p.s.on, custom: !!s.c,
     start: s.st || today(), deadline: s.dl || "", skipOp: !!s.so, opMin: s.om ?? 3, skipFill: !!s.sf, speed: s.sp || 1, order: s.or === "rotate" ? "rotate" : "one", rotN: s.rn || 2, off: Array.isArray(s.off) ? s.off : [], airing: s.ai !== 0 });
   DB.plans[id] = p; DB.current = id; save(); render();
   try {
-    const ranges = new Map((d.i || []).map(([x, f, t]) => [x, [f, t]]));
+    const ranges = new Map((d.i || []).map(([x, f, t, sn]) => [x, [f, t, sn]]));
     const media = await byIds([...ranges.keys()]);
-    for (const m of media) { const it = itemOf(m, ranges.get(m.id)[0]); it.to = Math.min(it.avail, Math.max(it.from, ranges.get(m.id)[1])); p.items.push(it); }
+    for (const m of media) { const it = itemOf(m, ranges.get(m.id)[0]); it.to = Math.min(it.avail, Math.max(it.from, ranges.get(m.id)[1])); if (ranges.get(m.id)[2] != null) it.seen = ranges.get(m.id)[2]; p.items.push(it); }
     changed(); toast(`Opened "${p.name}"`);
   } catch (e) { toast("Couldn't load the shows: " + e.message); }
 }
