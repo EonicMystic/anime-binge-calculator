@@ -130,6 +130,15 @@ input[type=number]{width:72px}
 .ss:first-child{border-top:0}
 .ss img,.ss .ph{width:36px;height:51px;border-radius:4px;object-fit:cover;background:var(--snow)}
 .ss small{display:block;color:var(--muted);font-size:12.5px}
+.today-box{background:var(--snow);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.okc{color:var(--good);font-weight:600;font-size:14px}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:12px}
+.wd{display:grid;justify-items:center;gap:2px;font-size:11px;color:var(--muted)}
+.wd .col{position:relative;width:100%;max-width:30px;height:54px;background:var(--line);border-radius:5px;overflow:hidden}
+.wd .col i{position:absolute;left:0;right:0;bottom:0;background:var(--accent);border-radius:5px 5px 0 0}
+.wd.hit .col i{background:var(--good)}
+.wd .pl{position:absolute;left:0;right:0;border-top:2px dashed var(--ink);opacity:.5}
+.wd.now small{color:var(--ink);font-weight:600}
 .donetag{font:600 11px var(--mono);text-transform:uppercase;color:var(--good)}
 .newep{font:600 10.5px var(--mono);text-transform:uppercase;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:4px;white-space:nowrap}
 .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
@@ -414,6 +423,31 @@ function runsOf(day) {
 const seenOf = it => Math.min(it.to, Math.max(it.from - 1, it.seen ?? it.from - 1));
 const leftEps = it => Math.max(0, it.to - seenOf(it));
 const leftMin = it => leftEps(it) * rawMin(it);
+const epWeight = it => it.format === "MOVIE" ? Math.max(1, Math.round(rawMin(it) / 24)) : 1;
+// What you've ticked off each day: { "YYYY-MM-DD": { eps, mins } }, eps counting a movie by length.
+function logWatch(p, it, sign) {
+  const t = today(); p.log = p.log || {};
+  const d = p.log[t] || (p.log[t] = { eps: 0, mins: 0 });
+  d.eps = Math.max(0, d.eps + sign * epWeight(it)); d.mins = Math.max(0, d.mins + sign * rawMin(it));
+  // Keep about two months.
+  const cut = iso(addDays(new Date(), -60)); for (const k of Object.keys(p.log)) if (k < cut) delete p.log[k];
+}
+function todayHtml(p) {
+  const s = p.s, byEps = s.mode === "eps", pace = byEps ? Math.max(1, s.eps[1]) : Math.max(5, s.mins[1]);
+  const got = k => { const d = (p.log || {})[k]; return d ? (byEps ? d.eps : d.mins) : 0; };
+  const t = today(), now = got(t), pct = Math.min(100, Math.round(now / pace * 100)), left = pace - now;
+  const fmt = v => byEps ? `${v} ${v === 1 ? "episode" : "episodes"}` : fmtTime(v);
+  const status = left > 0 ? `${fmt(left)} to go to stay on pace` : left === 0 ? "✓ You hit today's pace" : `✓ Pace hit, ${fmt(-left)} over`;
+  // The last 7 days, today last.
+  const week = Array.from({ length: 7 }, (_, i) => { const d = addDays(new Date(), i - 6), k = iso(d); return { k, d, v: got(k) }; });
+  const hits = week.slice(0, 6).filter(w => w.v >= pace).length + (now >= pace ? 1 : 0);
+  const tracked = week.some(w => w.v > 0);
+  const max = Math.max(pace, ...week.map(w => w.v));
+  return `<div class="today-box"><div class="row" style="justify-content:space-between"><b>Today: ${byEps ? `${now} of ${pace} ${pace === 1 ? "episode" : "episodes"}` : `${fmtTime(now)} of ${fmtTime(pace)}`}</b><span class="${left > 0 ? "muted" : "okc"}">${esc(status)}</span></div>
+    <div class="bar" style="margin-top:8px"><i style="width:${pct}%"></i></div>
+    ${tracked ? `<div class="week">${week.map(w => `<div class="wd ${w.v >= pace ? "hit" : ""} ${w.k === t ? "now" : ""}" title="${esc(fmtDate(w.d))}: ${esc(fmt(w.v))}"><div class="col"><i style="height:${Math.round(Math.min(w.v, max) / max * 100)}%"></i><span class="pl" style="bottom:${Math.round(pace / max * 100)}%"></span></div><small>${esc(w.k === t ? "Today" : w.d.toLocaleDateString("en-US", { weekday: "short" }))}</small><small>${byEps ? w.v : w.v ? fmtTime(w.v).replace(" min", "m").replace(" h", "h") : 0}</small></div>`).join("")}</div>
+    <p class="muted" style="margin:6px 0 0">On pace ${hits} of the last 7 days. The dashed line is your daily goal.</p>` : ""}</div>`;
+}
 function renderSimple() {
   const p = P(), s = p.s;
   $("sPace").innerHTML = `<span class="seg" role="group" aria-label="Pace"><button type="button" data-mode="eps" aria-pressed="${s.mode === "eps"}">Episodes</button><button type="button" data-mode="time" aria-pressed="${s.mode === "time"}">Time</button></span> ` +
@@ -425,13 +459,16 @@ function renderSimple() {
   if (!eps) { $("sOut").innerHTML = `<div class="callout">✓ All done. You finished all ${allEps} episodes.</div>`; return; }
   // Movies count by length when you go by episodes (a 2-hour movie is about 5 episodes).
   const weight = items.reduce((a, it) => a + leftEps(it) * (it.format === "MOVIE" ? Math.max(1, Math.round(rawMin(it) / 24)) : 1), 0);
-  const days = s.mode === "eps" ? Math.ceil(weight / Math.max(1, s.eps[1])) : Math.ceil(mins / Math.max(5, s.mins[1]));
+  // Counting what's left of today's amount: if you've already watched some today, today only has the rest.
+  const pace = s.mode === "eps" ? Math.max(1, s.eps[1]) : Math.max(5, s.mins[1]), todayLog = (p.log || {})[today()];
+  const todayLeft = Math.max(0, pace - (todayLog ? (s.mode === "eps" ? todayLog.eps : todayLog.mins) : 0)), need = s.mode === "eps" ? weight : mins;
+  const days = need <= todayLeft ? 1 : 1 + Math.ceil((need - todayLeft) / pace);
   const fin = addDays(new Date(), days - 1);
-  $("sOut").innerHTML = `<div class="big">
+  $("sOut").innerHTML = todayHtml(p) + `<div class="big">
       <div class="stat"><b>${fmtTime(mins)}</b><span>left to watch${mins >= 2880 ? ` · ${(mins / 1440).toFixed(1)} days nonstop` : ""}</span></div>
       <div class="stat"><b>${eps}</b><span>${eps === 1 ? "episode" : "episodes"} left${done ? ` · ${done} done` : ""}</span></div>
       <div class="stat"><b>${days}</b><span>${days === 1 ? "day" : "days"} to finish</span></div>
-      <div class="stat"><b>${esc(fmtDate(fin, fin.getFullYear() !== new Date().getFullYear()))}</b><span>finish date if you start today</span></div></div>
+      <div class="stat"><b>${esc(fmtDate(fin, fin.getFullYear() !== new Date().getFullYear()))}</b><span>finish date at this pace</span></div></div>
     ${done ? `<div class="bar" style="margin-top:12px"><i style="width:${Math.round(done / allEps * 100)}%"></i></div><p class="muted" style="margin:6px 0 0">${Math.round(done / allEps * 100)}% done</p>` : ""}`;
 }
 function simpleRow(it, i, T) {
@@ -994,12 +1031,12 @@ $("queue").addEventListener("click", async ev => {
   const p = P(), i = Number(row.dataset.i);
   if (ev.target.closest("[data-rm]")) { p.items.splice(i, 1); changed(); return; }
   if (ev.target.closest("[data-epdone]")) {
-    const it = p.items[i]; it.seen = seenOf(it) + 1;
+    const it = p.items[i]; it.seen = seenOf(it) + 1; logWatch(p, it, 1);
     // Your Tracker moves forward to match (and the show goes to Watching if it isn't there yet).
     const T = TR(); if (T && T.set) { const e = T.entry(it.id); if (!e || (e.progress || 0) < it.seen || e.status === "COMPLETED") T.set(it.id, { progress: it.seen }, mediaOf(it)); }
     changed(); if (!leftEps(it)) toast(`✓ Finished ${it.title}`); return;
   }
-  if (ev.target.closest("[data-epundo]")) { const it = p.items[i]; it.seen = Math.max(it.from - 1, seenOf(it) - 1); changed(); toast("Undone (your Tracker progress isn't changed)"); return; }
+  if (ev.target.closest("[data-epundo]")) { const it = p.items[i]; it.seen = Math.max(it.from - 1, seenOf(it) - 1); logWatch(p, it, -1); changed(); toast("Undone (your Tracker progress isn't changed)"); return; }
   if (ev.target.closest("[data-wl]")) { const T = TR(), it = p.items[i]; if (T && T.set) { T.set(it.id, { status: "PLANNING" }, mediaOf(it)); toast(`Added ${it.title} to your Tracker watchlist`); changed(); } return; }
   const fo = ev.target.closest("[data-follow]");
   if (fo) { const T = TR(); if (T && T.setFollowing) { const on = !T.isFollowing(fo.dataset.follow, fo.dataset.sid); T.setFollowing(fo.dataset.follow, fo.dataset.sid, on); toast(on ? "Following on the schedule" : "Unfollowed"); changed(); } return; }
