@@ -683,7 +683,10 @@ function renderQueue(sched) {
   for (const d of sched.days) for (const u of d.units) lastDay.set(u.it, d.date);
   const T = TR();
   $("queue").innerHTML = p.items.map((it, i) => {
-    const units = unitsOf(it, p.s), mins = units.reduce((a, u) => a + u.mins, 0), skipped = (it.to - it.from + 1) - units.length;
+    const units = unitsOf(it, p.s), mins = units.reduce((a, u) => a + u.mins, 0);
+    // Watched already (ticked off in Simple mode) and real filler/recaps skipped, counted separately.
+    const watchedN = Math.max(0, Math.min(it.to, it.seen ?? 0) - it.from + 1), fsk = p.s.skipFill ? fillerSet(it) : null;
+    let skipped = 0; if (fsk) for (let ep = Math.max(it.from, (it.seen ?? 0) + 1); ep <= it.to; ep++) if (fsk.has(ep)) skipped++;
     const e = T && T.entry ? T.entry(it.id) : null;
     const airing = it.status === "RELEASING" ? ` · ${it.episodes ? `${it.episodes - it.avail} more still airing` : "still airing"}` : it.status === "NOT_YET_RELEASED" ? " · not out yet" : "";
     const fin = lastDay.get(it);
@@ -691,7 +694,7 @@ function renderQueue(sched) {
     return `<div class="q" data-i="${i}">${it.cover ? `<img src="${esc(it.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}
       <div><div class="t"><a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.title)}</a></div>
         <div class="meta">${esc(FORMAT[it.format] || it.format || "")}${single ? "" : ` · Episodes <input type="number" data-from min="1" max="${it.avail}" value="${it.from}" aria-label="From episode"> to <input type="number" data-to min="1" max="${it.avail}" value="${it.to}" aria-label="To episode"> of ${it.episodes || "?"}`}${esc(airing)}</div>
-        <div class="meta"><span>${units.length} ${units.length === 1 ? (it.format === "MOVIE" ? "movie" : "episode") : "episodes"} · ${fmtTime(mins)}</span>${skipped > 0 ? `<span class="fill">${skipped} filler/recap skipped</span>` : ""}${e ? `<span>On your Tracker: ${esc(T.LABELS[e.status])} ${e.progress || 0}/${e.episodes || "?"}</span>` : ""}${fin ? `<span>Done ${esc(fmtDate(parseIso(fin)))}</span>` : ""}</div>
+        <div class="meta"><span>${!units.length && watchedN ? `<span class="donetag">✓ Finished</span>` : `${units.length} ${units.length === 1 ? (it.format === "MOVIE" ? "movie" : "episode") : "episodes"}${watchedN ? " left" : ""} · ${fmtTime(mins)}`}</span>${watchedN && units.length ? `<span>${watchedN} already watched</span>` : ""}${skipped > 0 ? `<span class="fill">${skipped} filler/recap skipped</span>` : ""}${e ? `<span>On your Tracker: ${esc(T.LABELS[e.status])} ${e.progress || 0}/${e.episodes || "?"}</span>` : ""}${fin ? `<span>Done ${esc(fmtDate(parseIso(fin)))}</span>` : ""}</div>
         ${linkBits(it, e, T)}
         ${p.s.skipFill && !fillerSet(it) && it.malId && (it.episodes || 0) >= 24 ? `<div class="meta"><button class="btn sm" data-fill type="button">Check for filler</button></div>` : ""}
       </div>
