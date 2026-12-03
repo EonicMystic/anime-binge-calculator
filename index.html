@@ -116,6 +116,17 @@ input[type=number]{width:72px}
 .q .sb i{display:block;height:100%;background:var(--good)}
 .epbtn{border:1px solid var(--good);background:var(--good-soft);color:var(--good);font-weight:600;font-size:13px;border-radius:999px;padding:5px 12px;cursor:pointer}
 .wk{font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:16px 0 4px}
+.wkg{border-top:1px solid var(--line)}
+.wkg:first-of-type{border-top:0}
+.wkg>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:12px 0;margin:0}
+.wkg>summary::-webkit-details-marker{display:none}
+.wkg>summary::before{content:"▸";display:inline-block;width:1em;transition:transform .15s}
+.wkg[open]>summary::before{transform:rotate(90deg)}
+.wkg>summary small{font:400 12px var(--body);text-transform:none;letter-spacing:0;color:var(--muted)}
+.wkg>summary .okc{font-size:12px}
+.wkg>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.wk-tools{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}
+.late-tag{font:600 12px var(--body);text-transform:none;letter-spacing:0;color:var(--warn)}
 .sd{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;padding:8px 0;border-top:1px solid var(--line)}
 .sd.today{background:var(--accent-soft);margin:0 -10px;padding-left:10px;padding-right:10px;border-radius:8px}
 .sd .dt{font-weight:600;font-size:14px}
@@ -642,18 +653,26 @@ async function renderSeason(force) {
   const weekStart = k => { const d = parseIso(k); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
   const thisWeek = weekStart(t);
   const daysK = [...byDay.keys()].sort().filter(k => renderSeason.all || weekStart(k) >= thisWeek || byDay.get(k).some(x => x.ep > seenEp(p, x.sh)));
-  let html = "", lastWk = "";
-  for (const k of daysK) {
-    const wk = weekStart(k);
-    if (wk !== lastWk) { html += `<div class="wk">Week of ${esc(fmtDate(parseIso(wk)))}</div>`; lastWk = wk; }
+  const weeksS = new Map();
+  for (const k of daysK) { const wk = weekStart(k); if (!weeksS.has(wk)) weeksS.set(wk, []); weeksS.get(wk).push(k); }
+  // Open by default: this week, or the first week still to come.
+  const openS = weeksS.has(thisWeek) ? thisWeek : ([...weeksS.keys()].find(wk => wk > thisWeek) || [...weeksS.keys()][0]);
+  let html = weekTools(weeksS.size);
+  for (const [wk, keys] of weeksS) {
+    const all = keys.flatMap(k => byDay.get(k)), seen = all.filter(x => x.ep <= seenEp(p, x.sh)).length;
+    const sum = `<small>${all.length} ${all.length === 1 ? "episode" : "episodes"}</small>${seen === all.length ? `<span class="okc">✓ All watched</span>` : seen ? `<small>${seen} watched</small>` : ""}`;
+    let inner = "";
+    for (const k of keys) {
     const dt = parseIso(k);
-    html += `<div class="sd ${k === t ? "today" : ""}"><div class="dt">${esc(fmtDate(dt))}<small>${k === t ? "Today" : dt.toLocaleDateString("en-US", { weekday: "long" })}</small></div><div>${byDay.get(k).map(x => {
+    inner += `<div class="sd ${k === t ? "today" : ""}"><div class="dt">${esc(fmtDate(dt))}<small>${k === t ? "Today" : dt.toLocaleDateString("en-US", { weekday: "long" })}</small></div><div>${byDay.get(k).map(x => {
       const done = x.ep <= seenEp(p, x.sh), out = x.at <= now;
       return `<label class="se ${done ? "done" : ""} ${out ? "out" : ""}"><input type="checkbox" data-sep="${esc(schedSid(x.sh))}" data-ep="${x.ep}" ${done ? "checked" : ""} aria-label="Watched ${esc(x.sh.title)} episode ${x.ep}"><span class="tm">${x.noTime ? "TBA" : esc(cstTime(x.at))}</span><span class="nm"><b>${esc(x.sh.title)}</b> · Ep ${x.ep}${x.est ? ` <span class="est" title="Worked out from the weekly time slot">(est.)</span>` : ""}</span></label>`;
     }).join("")}</div></div>`;
+    }
+    html += weekBlock(wk, wk === openS, sum, inner);
   }
   const hiddenEarlier = [...byDay.keys()].length - daysK.length;
-  $("seasonCal").innerHTML = (hiddenEarlier || renderSeason.all ? `<button class="btn sm" id="seasonAll" type="button">${renderSeason.all ? "Hide earlier weeks" : `Show earlier weeks (${hiddenEarlier} days)`}</button>` : "") + (html || (shows.length ? `<p class="msg">No release dates yet. They'll fill in here as the schedule gets them.</p>` : ""));
+  $("seasonCal").innerHTML = (hiddenEarlier || renderSeason.all ? `<button class="btn sm" id="seasonAll" type="button">${renderSeason.all ? "Hide earlier weeks" : `Show earlier weeks (${hiddenEarlier} days)`}</button>` : "") + (weeksS.size ? html : (shows.length ? `<p class="msg">No release dates yet. They'll fill in here as the schedule gets them.</p>` : ""));
   const tba = shows.filter(sh => !episodesOf(sh, key).length);
   $("seasonTba").innerHTML = tba.length ? `<div class="wk">No US release date yet</div>${tba.map(sh => `<div class="chg">${esc(sh.title)} <span class="est">· checked every day</span></div>`).join("")}` : "";
   // Shows in the calendar, with Follow toggles for the rest of the season.
@@ -849,19 +868,52 @@ function premiereHtml(p, sched) {
 function renderPlan(sched) {
   const p = P(), t = today();
   if (!sched.days.length) { $("plan").innerHTML = `<p class="msg">Your day-by-day plan shows up here.</p>`; $("planNote").textContent = ""; $("progress").innerHTML = ""; return; }
-  const show = renderPlan.all ? sched.days : sched.days.slice(0, 21);
   const T = TR();
   $("progress").innerHTML = progressHtml(p, sched);
   $("planNote").textContent = T && T.set ? "Check off a day when you've watched it; your Tracker progress moves forward to match. Episodes you log on your Tracker count here too." : "Check off a day when you've watched it.";
-  $("plan").innerHTML = show.map((d, k) => {
+  const row = d => {
     const dt = parseIso(d.date), done = !!p.done[d.date];
     const what = runsOf(d).map(r => { const up = done ? null : trackerUpto(p, r.it), got = up != null && up >= r.from ? Math.min(up, r.to) : 0;
       const tick = got ? ` <span class="okc" title="On your Tracker">${got >= r.to ? "✓ watched" : `✓ through ${got}`}</span>` : "";
       return `<div>${esc(r.it.title)}${r.it.format === "MOVIE" || ((r.it.avail || 1) <= 1 && !r.rel) ? "" : ` — ${r.from === r.to ? `Episode ${r.from}` : `Episodes ${r.from}–${r.to}`}`}${r.rel ? ` <span class="newep">${r.rel === d.date ? "comes out today" : "new"}</span>` : ""}${tick}</div>`; }).join("");
     return `<div class="pd ${d.date === t ? "today" : ""} ${done ? "done" : ""} ${!done && d.date < t ? "late" : ""}"><input type="checkbox" data-day="${d.date}" ${done ? "checked" : ""} aria-label="Watched ${esc(fmtDate(dt))}">
       <div class="dt">${esc(fmtDate(dt))}<small>${d.date === t ? "Today" : dt.toLocaleDateString("en-US", { weekday: "long" })}</small></div><div class="what">${what}</div><div class="tm">${fmtTime(d.mins)}</div></div>`;
-  }).join("") + (sched.days.length > 21 ? `<div style="padding-top:10px"><button class="btn sm" id="allDays" type="button">${renderPlan.all ? "Show fewer days" : `Show all ${sched.days.length} days`}</button></div>` : "");
+  };
+  // Week by week. The week to open by default: the one with today, or the first week with a day left to check off.
+  const weeks = new Map();
+  for (const d of sched.days) { const wk = weekStartOf(d.date); if (!weeks.has(wk)) weeks.set(wk, []); weeks.get(wk).push(d); }
+  const firstOpen = weeks.has(weekStartOf(t)) ? weekStartOf(t) : ([...weeks.keys()].find(wk => weeks.get(wk).some(d => !p.done[d.date])) || [...weeks.keys()][0]);
+  $("plan").innerHTML = weekTools(weeks.size) + [...weeks].map(([wk, days]) => {
+    const checked = days.filter(d => p.done[d.date]).length, eps = days.reduce((a, d) => a + d.units.length, 0), mins = days.reduce((a, d) => a + d.mins, 0);
+    const late = days.some(d => !p.done[d.date] && d.date < t);
+    const sum = `<small>${days.length} ${days.length === 1 ? "day" : "days"} · ${eps} ${eps === 1 ? "episode" : "episodes"} · ${fmtTime(mins)}</small>${checked === days.length ? `<span class="okc">✓ Done</span>` : checked ? `<small>${checked} of ${days.length} checked off</small>` : ""}${late ? `<span class="late-tag">Behind</span>` : ""}`;
+    return weekBlock(wk, wk === firstOpen, sum, days.map(row).join(""));
+  }).join("");
 }
+/* ---------- collapsible weeks ----------
+ * Each week of a calendar can fold up. The week with today (or the next one to watch) starts open;
+ * whatever you open or close is remembered for that binge in this browser. */
+const weekStartOf = k => { const d = parseIso(k); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
+let WKOPEN = store.get("binge:weeks", {});
+const wkKey = wk => `${DB.current}:${wk}`;
+const wkOpen = (wk, dflt) => WKOPEN[wkKey(wk)] ?? dflt;
+function weekBlock(wk, dflt, summary, inner) {
+  return `<details class="wkg" data-wk="${wk}"${wkOpen(wk, dflt) ? " open" : ""}><summary class="wk">Week of ${esc(fmtDate(parseIso(wk)))} ${summary}</summary>${inner}</details>`;
+}
+const weekTools = n => n > 1 ? `<div class="wk-tools"><button class="btn sm" type="button" data-wkall="1">Expand all weeks</button><button class="btn sm" type="button" data-wkall="0">Collapse all weeks</button></div>` : "";
+document.addEventListener("toggle", ev => {
+  const d = ev.target; if (!d.classList || !d.classList.contains("wkg")) return;
+  WKOPEN[wkKey(d.dataset.wk)] = d.open;
+  // Forget old weeks (more than about a year of choices).
+  const keys = Object.keys(WKOPEN); if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete WKOPEN[k];
+  store.set("binge:weeks", WKOPEN);
+}, true);
+document.addEventListener("click", ev => {
+  const b = ev.target.closest("[data-wkall]"); if (!b) return;
+  const box = b.closest(".panel, section, #seasonPanel, #dayPanel") || document;
+  box.querySelectorAll("details.wkg").forEach(d => { d.open = b.dataset.wkall === "1"; });
+});
+
 /* ---------- progress, ahead or behind ----------
  * Checked days (plus anything already counted before a replan) are what you've watched. */
 function progressHtml(p, sched) {
