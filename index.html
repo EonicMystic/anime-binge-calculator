@@ -1310,9 +1310,9 @@ async function shareImage(btn) {
 $("planSel").addEventListener("change", () => { DB.current = $("planSel").value; save(); renderPlan.all = false; render(); });
 $("newPlan").addEventListener("click", async () => {
   $("newRow").hidden = !$("newRow").hidden; if ($("newRow").hidden) return;
-  // Season calendars for the schedule's current and next seasons.
+  // Season calendars for the schedule's current season and the two after it.
   try { const idx = await (await fetch("/anime-schedule/data/index.json", { cache: "no-cache" })).json();
-    $("newSeasons").innerHTML = ["current", "next"].filter(k => idx[k]).map(k => `<button class="btn sm" data-newseason="${esc(idx[k].key)}" data-label="${esc(idx[k].label)}" type="button">${esc(idx[k].label)} calendar</button>`).join("");
+    $("newSeasons").innerHTML = ["current", "next", "later"].filter(k => idx[k]).map(k => `<button class="btn sm" data-newseason="${esc(idx[k].key)}" data-label="${esc(idx[k].label)}" type="button">${esc(idx[k].label)} calendar</button>`).join("");
   } catch (e) { $("newSeasons").innerHTML = ""; }
 });
 $("newCancel").addEventListener("click", () => { $("newRow").hidden = true; });
@@ -1408,6 +1408,6 @@ render(); route();
 if (window.Tracker) trackerReady();
 </script>
 <!-- Shared with the anime tracker: your lists and the filler guide. Change the version when core.js changes. -->
-<script src="/anime-tracker/core.js?v=2026-12-01a" async onload="window.trackerReady&&trackerReady()"></script>
+<script src="/anime-tracker/core.js?v=2026-12-03a" async onload="window.trackerReady&&trackerReady()"></script>
 </body>
 </html>
