@@ -418,6 +418,57 @@ function runsOf(day) {
   return runs;
 }
 
+/* ---------- following your Tracker ----------
+ * Episodes you log on your Tracker (on the Tracker site, in another tab, or synced from AniList) count in your binges too.
+ * Each binge remembers the Tracker progress it last saw for each show (p.trk), so only new progress moves it,
+ * and undoing something here isn't undone again by old Tracker progress. */
+// How far your Tracker says you've got in a show, or null if it can't tell: not on your Tracker, or it was already
+// Completed there when this binge first saw it (then the binge is a rewatch and Completed says nothing new).
+function trackerUpto(p, it) {
+  const T = TR(), e = T && T.entry ? T.entry(it.id) : null; if (!e) return null;
+  const b = (p.trk || {})[it.id];
+  if (e.status === "COMPLETED") return b && b.s !== "COMPLETED" ? it.to : null;
+  return e.progress || 0;
+}
+// Returns what moved in the open binge (for a short note); changes are saved by the caller.
+function syncFromTracker() {
+  const T = TR(), moved = []; if (!T || !T.entry) return moved;
+  for (const p of Object.values(DB.plans)) {
+    if (p.type === "season" || !p.items) continue;
+    p.trk = p.trk || {};
+    const fresh = new Set();
+    for (const it of p.items) {
+      const e = T.entry(it.id); if (!e) continue;
+      const b = p.trk[it.id], prog = e.progress || 0;
+      if (b && b.p === prog && b.s === e.status) continue;
+      fresh.add(it);
+      const up = trackerUpto(p, it);
+      if (p.type === "simple" && up != null) {
+        const before = seenOf(it), now = Math.min(it.to, up);
+        if (now > before) {
+          it.seen = now;
+          // Counts toward today's pace only if it's new since this binge last looked (not progress from before the binge).
+          if (b) for (let k = Math.max(before, Math.min(it.to, b.s === "COMPLETED" ? it.to : b.p)); k < now; k++) logWatch(p, it, 1);
+          if (p === P()) moved.push(`${it.title} (+${now - before})`);
+        }
+      }
+      p.trk[it.id] = { p: prog, s: e.status };
+    }
+    // Planner: a day is checked off once your Tracker covers every episode on it.
+    if (p.type === "plan" && fresh.size) {
+      for (const d of schedule(p).days) {
+        if (p.done[d.date] || !d.units.length || !d.units.some(u => fresh.has(u.it))) continue;
+        if (d.units.every(u => { const up = trackerUpto(p, u.it); return up != null && up >= u.ep; })) {
+          p.done[d.date] = true; if (p === P()) moved.push(fmtDate(parseIso(d.date)));
+        }
+      }
+    }
+  }
+  return moved;
+}
+// Planner: episodes your Tracker says you've watched on a day that isn't checked off yet.
+const trackerHas = (p, u) => { const up = trackerUpto(p, u.it); return up != null && up >= u.ep; };
+
 /* ---------- simple binge ----------
  * No calendar or order: each show with how much is left and a button to tick off the next episode,
  * and how long the rest takes at one daily amount. "seen" is how far you've got in this binge. */
@@ -789,10 +840,12 @@ function renderPlan(sched) {
   const show = renderPlan.all ? sched.days : sched.days.slice(0, 21);
   const T = TR();
   $("progress").innerHTML = progressHtml(p, sched);
-  $("planNote").textContent = T && T.set ? "Check off a day when you've watched it; your Tracker progress moves forward to match." : "Check off a day when you've watched it.";
+  $("planNote").textContent = T && T.set ? "Check off a day when you've watched it; your Tracker progress moves forward to match. Episodes you log on your Tracker count here too." : "Check off a day when you've watched it.";
   $("plan").innerHTML = show.map((d, k) => {
     const dt = parseIso(d.date), done = !!p.done[d.date];
-    const what = runsOf(d).map(r => `<div>${esc(r.it.title)}${r.it.format === "MOVIE" || ((r.it.avail || 1) <= 1 && !r.rel) ? "" : ` — ${r.from === r.to ? `Episode ${r.from}` : `Episodes ${r.from}–${r.to}`}`}${r.rel ? ` <span class="newep">${r.rel === d.date ? "comes out today" : "new"}</span>` : ""}</div>`).join("");
+    const what = runsOf(d).map(r => { const up = done ? null : trackerUpto(p, r.it), got = up != null && up >= r.from ? Math.min(up, r.to) : 0;
+      const tick = got ? ` <span class="okc" title="On your Tracker">${got >= r.to ? "✓ watched" : `✓ through ${got}`}</span>` : "";
+      return `<div>${esc(r.it.title)}${r.it.format === "MOVIE" || ((r.it.avail || 1) <= 1 && !r.rel) ? "" : ` — ${r.from === r.to ? `Episode ${r.from}` : `Episodes ${r.from}–${r.to}`}`}${r.rel ? ` <span class="newep">${r.rel === d.date ? "comes out today" : "new"}</span>` : ""}${tick}</div>`; }).join("");
     return `<div class="pd ${d.date === t ? "today" : ""} ${done ? "done" : ""} ${!done && d.date < t ? "late" : ""}"><input type="checkbox" data-day="${d.date}" ${done ? "checked" : ""} aria-label="Watched ${esc(fmtDate(dt))}">
       <div class="dt">${esc(fmtDate(dt))}<small>${d.date === t ? "Today" : dt.toLocaleDateString("en-US", { weekday: "long" })}</small></div><div class="what">${what}</div><div class="tm">${fmtTime(d.mins)}</div></div>`;
   }).join("") + (sched.days.length > 21 ? `<div style="padding-top:10px"><button class="btn sm" id="allDays" type="button">${renderPlan.all ? "Show fewer days" : `Show all ${sched.days.length} days`}</button></div>` : "");
@@ -802,8 +855,10 @@ function renderPlan(sched) {
 function progressHtml(p, sched) {
   const t = today(), h = p.hist || { eps: 0, mins: 0, dates: [] };
   const doneDays = sched.days.filter(d => p.done[d.date]);
-  const doneEps = h.eps + doneDays.reduce((a, d) => a + d.units.length, 0), doneMin = h.mins + doneDays.reduce((a, d) => a + d.mins, 0);
-  const total = doneEps + sched.days.filter(d => !p.done[d.date]).reduce((a, d) => a + d.units.length, 0);
+  // Plus episodes your Tracker says you've watched on days that aren't checked off yet.
+  const partly = sched.days.filter(d => !p.done[d.date]).flatMap(d => d.units.filter(u => trackerHas(p, u)));
+  const doneEps = h.eps + doneDays.reduce((a, d) => a + d.units.length, 0) + partly.length, doneMin = h.mins + doneDays.reduce((a, d) => a + d.mins, 0) + partly.reduce((a, u) => a + u.mins, 0);
+  const total = doneEps - partly.length + sched.days.filter(d => !p.done[d.date]).reduce((a, d) => a + d.units.length, 0);
   const missed = sched.days.filter(d => d.date < t && !p.done[d.date]);
   const ahead = sched.days.filter(d => d.date > t && p.done[d.date]).length;
   const left = sched.days.filter(d => !p.done[d.date]).length;
@@ -1275,8 +1330,15 @@ function trackerReady() {
   const T = TR(); if (!T) return;
   if (T.loadFillerFile) { const r = T.loadFillerFile(); if (r && r.then) r.then(() => changed()).catch(() => {}); }
   if (T.loadSeasons) T.loadSeasons().then(d => { SEASONS = d; changed(); }).catch(() => {});
-  if (T.onChange) T.onChange(() => { SCHED = schedule(P()); renderQueue(SCHED); });
-  changed();
+  if (T.onChange && !trackerReady.hooked) {
+    trackerReady.hooked = true;
+    T.onChange(() => {
+      const moved = syncFromTracker();
+      changed();
+      if (moved.length) toast(`Updated from your Tracker: ${moved.slice(0, 3).join(", ")}${moved.length > 3 ? "…" : ""}`);
+    });
+  }
+  syncFromTracker(); changed();
 }
 render(); route();
 if (window.Tracker) trackerReady();
