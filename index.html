@@ -126,6 +126,7 @@ input[type=number]{width:72px}
 .wkg>summary .okc{font-size:12px}
 .wkg>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .wk-tools{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}
+.late-note{color:var(--warn);font-weight:600;font-size:14px}
 .late-tag{font:600 12px var(--body);text-transform:none;letter-spacing:0;color:var(--warn)}
 .sd{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;padding:8px 0;border-top:1px solid var(--line)}
 .sd.today{background:var(--accent-soft);margin:0 -10px;padding-left:10px;padding-right:10px;border-radius:8px}
@@ -212,6 +213,8 @@ footer{font-size:12.5px;color:var(--muted)}
     <div class="label">How long it takes</div>
     <div class="row">If you watch <span id="sPace"></span> a day</div>
     <div id="sOut" style="margin-top:12px"></div>
+    <div class="row" style="margin-top:16px"><label for="sBy">Finish by</label> <input type="date" id="sBy"> <button class="btn sm" id="sByClear" type="button" hidden>Clear</button></div>
+    <div id="sByOut" style="margin-top:8px"></div>
   </section>
 
   <section class="panel" id="seasonPanel" hidden>
@@ -530,6 +533,7 @@ function renderSimple() {
       : `<input type="number" id="sHrs" min="0" max="24" value="${Math.floor(s.mins[1] / 60)}" aria-label="Hours a day"> h <input type="number" id="sMns" min="0" max="59" step="5" value="${s.mins[1] % 60}" aria-label="Minutes a day"> min`);
   const items = p.items, eps = items.reduce((a, it) => a + leftEps(it), 0), mins = items.reduce((a, it) => a + leftMin(it), 0);
   const allEps = items.reduce((a, it) => a + (it.to - it.from + 1), 0), done = allEps - eps;
+  $("sBy").value = s.deadline || ""; $("sBy").min = today(); $("sByClear").hidden = !s.deadline; $("sByOut").innerHTML = "";
   if (!items.length) { $("sOut").innerHTML = `<p class="msg">Add some anime to see how long it takes.</p>`; return; }
   if (!eps) { $("sOut").innerHTML = `<div class="callout">✓ All done. You finished all ${allEps} episodes.</div>`; return; }
   // Movies count by length when you go by episodes (a 2-hour movie is about 5 episodes).
@@ -545,6 +549,27 @@ function renderSimple() {
       <div class="stat"><b>${days}</b><span>${days === 1 ? "day" : "days"} to finish</span></div>
       <div class="stat"><b>${esc(fmtDate(fin, fin.getFullYear() !== new Date().getFullYear()))}</b><span>finish date at this pace</span></div></div>
     ${done ? `<div class="bar" style="margin-top:12px"><i style="width:${Math.round(done / allEps * 100)}%"></i></div><p class="muted" style="margin:6px 0 0">${Math.round(done / allEps * 100)}% done</p>` : ""}`;
+  $("sByOut").innerHTML = finishByHtml(p, { weight, mins, pace, fin, todayLog });
+}
+// Finish by a date: how much a day it takes, counting today (what you've already watched today counts toward it).
+function finishByHtml(p, { weight, mins, pace, fin, todayLog }) {
+  const s = p.s; if (!s.deadline) return "";
+  const by = parseIso(s.deadline), t0 = parseIso(today());
+  const days = Math.round((by - t0) / 864e5) + 1;
+  if (days < 1) return `<div class="callout warn">That date has already passed. Pick a later one.</div>`;
+  const byEps = s.mode === "eps", doneToday = todayLog ? (byEps ? todayLog.eps : todayLog.mins) : 0;
+  const need = byEps ? weight : mins;
+  const per = byEps ? Math.ceil((need + doneToday) / days) : Math.ceil((need + doneToday) / days / 5) * 5;
+  const restToday = Math.max(0, per - doneToday);
+  const fmt = v => byEps ? `${v} ${v === 1 ? "episode" : "episodes"}` : fmtTime(v);
+  const when = esc(fmtDate(by, by.getFullYear() !== new Date().getFullYear()));
+  const gap = Math.round((by - parseIso(iso(fin))) / 864e5);
+  const status = gap >= 0
+    ? `<span class="okc">✓ Your pace of ${fmt(pace)} a day finishes ${gap === 0 ? "right on that day" : `${gap} ${gap === 1 ? "day" : "days"} early`}.</span>`
+    : `<span class="late-note">At ${fmt(pace)} a day you'd finish ${-gap} ${gap === -1 ? "day" : "days"} late.</span>`;
+  const airing = p.items.some(it => it.status === "RELEASING" || it.status === "NOT_YET_RELEASED") ? `<p class="muted" style="margin:6px 0 0">Counts the episodes out now; ones still to come out aren't included.</p>` : "";
+  return `<div class="today-box"><b>To finish by ${when}: ${fmt(per)} a day</b> <span class="muted">for ${days} ${days === 1 ? "day" : "days"}, today included${doneToday ? (restToday ? ` (${fmt(restToday)} more today)` : " (today's amount is already done)") : ""}.</span>
+    <div class="row" style="margin-top:8px;justify-content:space-between">${status}${per !== pace ? `<button class="btn sm" type="button" data-usepace="${per}">Use ${fmt(per)} a day</button>` : ""}</div>${airing}</div>`;
 }
 function simpleRow(it, i, T) {
   const e = T && T.entry ? T.entry(it.id) : null, seen = seenOf(it), total = it.to - it.from + 1, did = seen - it.from + 1, fin = !leftEps(it);
@@ -1212,10 +1237,14 @@ document.addEventListener("click", ev => {
   if (ev.target.id === "ics") { downloadIcs(); return; }
   if (ev.target.id === "shareImg") { shareImage(ev.target); return; }
   if (ev.target.id === "allDays") { renderPlan.all = !renderPlan.all; renderPlan(SCHED); }
+  if (ev.target.id === "sByClear") { S().deadline = ""; save(); render(); return; }
+  const up = ev.target.closest("[data-usepace]");
+  if (up) { const s = S(), v = Number(up.dataset.usepace); if (s.mode === "eps") s.eps = s.eps.map(() => v); else s.mins = s.mins.map(() => v); save(); render(); toast("Daily amount updated"); return; }
 });
 document.addEventListener("change", ev => {
   const s = S(), t = ev.target;
   if (t.id === "sAmt") { const v = Math.max(1, Math.round(Number(t.value)) || 1); s.eps = s.eps.map(() => v); }
+  else if (t.id === "sBy") s.deadline = t.value;
   else if (t.id === "sHrs" || t.id === "sMns") { const v = Math.max(5, (Number($("sHrs").value) || 0) * 60 + (Number($("sMns").value) || 0)); s.mins = s.mins.map(() => v); }
   else if (t.id === "amt") { const v = Math.max(1, Math.round(Number(t.value)) || 1); s.eps = s.eps.map(() => v); }
   else if (t.id === "hrs" || t.id === "mns") { const v = Math.max(5, (Number($("hrs").value) || 0) * 60 + (Number($("mns").value) || 0)); s.mins = s.mins.map(() => v); }
