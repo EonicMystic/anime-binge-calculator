@@ -233,6 +233,7 @@ footer{font-size:12.5px;color:var(--muted)}
 
   <section class="panel" id="queuePanel">
     <div class="row" style="justify-content:space-between;margin-bottom:10px"><div class="label" id="queueLabel" style="margin:0">Your binge</div><span id="queueTools"></span></div>
+    <div id="linkNote"></div>
     <div id="queue"></div>
   </section>
 
@@ -1020,6 +1021,7 @@ function render() {
   $("typeNote").textContent = simple ? "Tick off episodes as you go, and see how long the rest takes." : "A day-by-day plan with dates, order and time savers.";
   $("simplePanel").hidden = !simple; $("howPanel").hidden = $("resultsPanel").hidden = $("dayPanel").hidden = simple || season;
   $("seasonPanel").hidden = $("seasonShows").hidden = !season; $("addPanel").hidden = $("queuePanel").hidden = season;
+  $("linkNote").innerHTML = linkNoteHtml(P());
   if (simple) renderSimple();
   if (season) { renderSeason(); return; }
   SCHED = schedule(P());
@@ -1343,7 +1345,7 @@ async function shareImage(btn) {
 }
 
 /* ---------- plans: switch, new, rename, delete, share ---------- */
-$("planSel").addEventListener("change", () => { DB.current = $("planSel").value; save(); renderPlan.all = false; render(); });
+$("planSel").addEventListener("change", () => { DB.current = $("planSel").value; save(); renderPlan.all = false; render(); syncLink(false); });
 $("newPlan").addEventListener("click", async () => {
   $("newRow").hidden = !$("newRow").hidden; if ($("newRow").hidden) return;
   // Season calendars for the schedule's current season and the two after it.
@@ -1416,6 +1418,8 @@ async function takeIncoming() {
   if (inc.kind === "season") { newSeasonPlan(inc.key, inc.label); return; }
   const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(inc.name || "Watch Order binge"); DB.current = id;
   if (inc.deadline) DB.plans[id].s.deadline = inc.deadline;
+  // A catch-up binge from the schedule stays linked to it (see syncLink).
+  if (inc.link && inc.link.key) DB.plans[id].link = { ...inc.link, seen: [...(inc.ids || [])], at: Date.now() };
   save(); render();
   await addIds(inc.ids || [], inc.name);
 }
@@ -1425,6 +1429,44 @@ function route() {
   else if (h === "incoming") { history.replaceState(null, "", location.pathname); takeIncoming(); }
 }
 addEventListener("hashchange", route);
+
+/* ---------- catch-up binges linked to the schedule ----------
+ * A catch-up binge made on the anime schedule remembers where it came from: the season, which shows
+ * (your followed shows for that season, or the ones it started with) and whether OVAs, movies, specials and
+ * spin-offs were included. When you open it, it checks the schedule again and adds earlier seasons it doesn't have yet,
+ * for example for a sequel you've followed since. It never removes anything, and something you removed yourself
+ * isn't added back (p.link.seen is everything it has ever added). */
+function linkTodo(sh, withExtras) {
+  const T = TR(), entryOf = f => T && T.entry ? (T.entry(f.id) || (f.malId ? T.entry(-f.malId) : null)) : null;
+  const list = [...(sh.chain || (sh.first ? [sh.first] : [])), ...(withExtras ? sh.extras || [] : [])]
+    .filter(f => f.id > 0 && !(entryOf(f) && entryOf(f).status === "COMPLETED"));
+  return list.every(f => f.start) ? list.map((f, i) => [f, i]).sort((a, b) => a[0].start < b[0].start ? -1 : a[0].start > b[0].start ? 1 : a[1] - b[1]).map(x => x[0]) : list;
+}
+async function syncLink(force) {
+  const p = P(); if (!p || !p.link || p.type === "season") return;
+  if (!force && Date.now() - (p.link.checked || 0) < 10 * 60e3) return;
+  p.link.checked = Date.now(); save();
+  let d; try { d = await seasonData(p.link.key, force); } catch (e) { return; }
+  if (P() !== p) return;
+  const want = p.link.mine ? new Set(followedIn(p.link.key)) : new Set(p.link.shows || []);
+  const shows = d.shows.filter(sh => want.has(schedSid(sh)) || (sh.malId && want.has("mal" + sh.malId)))
+    .sort((a, b) => (a.premiere || "9999") < (b.premiere || "9999") ? -1 : 1);
+  const seen = new Set(p.link.seen || []), have = new Set(p.items.map(it => it.id)), add = [];
+  for (const sh of shows) for (const f of linkTodo(sh, p.link.extras)) if (!seen.has(f.id) && !have.has(f.id) && !add.includes(f.id)) add.push(f.id);
+  if (!add.length) return;
+  p.link.seen = [...seen, ...add]; save();
+  await addIds(add, "the schedule");
+}
+function linkNoteHtml(p) {
+  if (!p.link || p.type === "season") return "";
+  const what = p.link.mine ? "your followed sequels" : (p.link.shows || []).length === 1 ? "this show" : "these sequels";
+  return `<div class="muted" style="font-size:13px;margin:-4px 0 10px">Linked to the ${esc(p.link.label || p.link.key)} schedule: earlier seasons for ${what} are added as they come up${p.link.extras ? ", with OVAs, movies, specials and spin-offs" : ""}. <button class="btn sm" type="button" id="unlink">Unlink</button></div>`;
+}
+document.addEventListener("click", ev => {
+  if (ev.target.id !== "unlink") return;
+  const p = P(); delete p.link; save(); render(); toast("Unlinked. This binge won't change on its own now.");
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncLink(false); });
 
 function trackerReady() {
   const T = TR(); if (!T) return;
@@ -1438,7 +1480,7 @@ function trackerReady() {
       if (moved.length) toast(`Updated from your Tracker: ${moved.slice(0, 3).join(", ")}${moved.length > 3 ? "…" : ""}`);
     });
   }
-  syncFromTracker(); changed();
+  syncFromTracker(); changed(); syncLink(true);
 }
 render(); route();
 if (window.Tracker) trackerReady();
