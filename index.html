@@ -353,6 +353,12 @@ function unitsOf(it, s) {
 function upcomingOf(it) {
   const T = TR(), sc = onSchedule(it);
   if (!sc || !T || !T.nextRelease || !["RELEASING", "NOT_YET_RELEASED"].includes(it.status)) return [];
+  // Every episode on one day (Netflix-style): they all come out on the release day.
+  if (sc.show.drop && sc.show.premiere) {
+    const total = it.episodes || sc.show.episodes || 0, out = [];
+    if (sc.show.premiere >= today()) for (let ep = Math.max(1, it.avail + 1); ep <= total; ep++) out.push({ ep, date: sc.show.premiere, est: !!sc.show.dateEst });
+    return out;
+  }
   const nx = T.nextRelease(sc.show); if (!nx || !nx.ep) return [];
   const known = new Map((sc.show.upcoming || []).filter(u => u.ep).map(u => [u.ep, u.at]));
   const total = it.episodes || sc.show.episodes || (known.size ? Math.max(...known.keys()) : nx.ep);
@@ -367,6 +373,12 @@ function upcomingOf(it) {
 function refreshAired(p) {
   const T = TR(); if (!T || !T.nextRelease) return;
   for (const it of p.items) {
+    const sc0 = ["RELEASING", "NOT_YET_RELEASED"].includes(it.status) ? onSchedule(it) : null;
+    if (sc0 && sc0.show.drop && sc0.show.premiere && sc0.show.premiere <= today()) {
+      const total = it.episodes || sc0.show.episodes || 0;
+      if (total > it.avail) { if (it.to >= it.avail) it.to = total; it.avail = total; }
+      continue;
+    }
     if (it.status !== "RELEASING") continue;
     const sc = onSchedule(it), nx = sc ? T.nextRelease(sc.show) : null;
     const aired = nx && nx.ep ? nx.ep - (nx.out ? 0 : 1) : null;
@@ -571,10 +583,10 @@ function episodesOf(sh, key) {
   const total = sh.episodes || Math.max(anchorEp + 11, ...known.keys(), 12), out = [];
   for (let ep = 1; ep <= total && out.length < 80; ep++) {
     if (known.has(ep)) { out.push({ ep, at: known.get(ep), est: false, noTime: false }); continue; }
-    const at = anchorAt + (ep - anchorEp) * 7 * 864e5;
+    const at = sh.drop ? anchorAt : anchorAt + (ep - anchorEp) * 7 * 864e5;
     // A show continuing from last season: only this season's episodes.
     if (key && sh.continuing && at < seasonStart(key)) continue;
-    out.push({ ep, at, est: ep !== anchorEp || anchorEst, noTime: !sh.time });
+    out.push({ ep, at, est: sh.drop ? anchorEst : ep !== anchorEp || anchorEst, noTime: !sh.time });
   }
   return out;
 }
@@ -588,7 +600,7 @@ function seenEp(p, sh) {
   if (e) return e.status === "COMPLETED" ? sh.episodes || 9999 : e.progress || 0;
   return (p.seen || {})[schedSid(sh)] || 0;
 }
-const fpOf = sh => [sh.premiere || "", sh.weekday ?? "", sh.time || "", sh.episodes || "", sh.delay ? sh.delay.until || "" : ""].join("|");
+const fpOf = sh => [sh.premiere || "", sh.weekday ?? "", sh.time || "", sh.episodes || "", sh.delay ? sh.delay.until || "" : "", sh.drop ? "drop" : ""].join("|");
 async function renderSeason(force) {
   const p = P(), key = p.season.key;
   let d;
