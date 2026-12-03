@@ -126,6 +126,7 @@ input[type=number]{width:72px}
 .wkg>summary .okc{font-size:12px}
 .wkg>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .wk-tools{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}
+.soontag{font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--accent)}
 .late-note{color:var(--warn);font-weight:600;font-size:14px}
 .late-tag{font:600 12px var(--body);text-transform:none;letter-spacing:0;color:var(--warn)}
 .sd{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;padding:8px 0;border-top:1px solid var(--line)}
@@ -302,7 +303,7 @@ const fmtTime = m => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 
 const fmtLong = m => m >= 60 * 48 ? `${fmtTime(m)} (${(m / 1440).toFixed(1)} days nonstop)` : fmtTime(m);
 
 /* ---------- AniList ---------- */
-const FIELDS = `id idMal title { english romaji } format episodes duration status coverImage { medium } siteUrl nextAiringEpisode { episode } seasonYear`;
+const FIELDS = `id idMal title { english romaji } format episodes duration status coverImage { medium } siteUrl nextAiringEpisode { episode } seasonYear startDate { year month day }`;
 async function gql(query, variables) {
   const r = await fetch("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query, variables }) });
   const d = await r.json().catch(() => null);
@@ -320,11 +321,21 @@ async function byIds(ids) {
   return ids.map(id => by.get(id)).filter(Boolean);
 }
 // How many episodes you can watch now: all of them once it's finished, the aired ones while it's airing.
+// Release date as YYYY-MM-DD, or YYYY-MM / YYYY when that's all AniList has.
+const startOf = m => { const d = m.startDate || {}; return d.year ? [d.year, d.month, d.day].filter(Boolean).map((v, i) => i ? String(v).padStart(2, "0") : v).join("-") : null; };
+// "Mar 14, 2027", "March 2027" or "2027".
+function startText(st) {
+  if (!st) return ""; const [y, m, d] = st.split("-").map(Number);
+  if (d) return fmtDate(new Date(y, m - 1, d), y !== new Date().getFullYear());
+  return m ? new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : String(y);
+}
+// Nothing out yet: hasn't come out, so there's nothing to watch (not "finished").
+const notOut = it => (it.avail || 0) === 0 && (it.status === "NOT_YET_RELEASED" || it.to < it.from);
 function itemOf(m, from) {
   const aired = m.status === "FINISHED" ? m.episodes : m.status === "RELEASING" ? (m.nextAiringEpisode ? m.nextAiringEpisode.episode - 1 : m.episodes) : m.status === "NOT_YET_RELEASED" ? 0 : m.episodes;
   const total = m.episodes || null, avail = aired != null ? aired : (total || (m.format === "MOVIE" ? 1 : 12));
   return { id: m.id, malId: m.idMal || null, title: m.title.english || m.title.romaji, cover: m.coverImage && m.coverImage.medium, url: m.siteUrl,
-    format: m.format, episodes: total, duration: m.duration || null, status: m.status, avail,
+    format: m.format, episodes: total, duration: m.duration || null, status: m.status, avail, start: startOf(m),
     from: Math.min(Math.max(1, from || 1), Math.max(1, avail)), to: avail };
 }
 
@@ -536,7 +547,8 @@ function renderSimple() {
   const allEps = items.reduce((a, it) => a + (it.to - it.from + 1), 0), done = allEps - eps;
   $("sBy").value = s.deadline || ""; $("sBy").min = today(); $("sByClear").hidden = !s.deadline; $("sByOut").innerHTML = "";
   if (!items.length) { $("sOut").innerHTML = `<p class="msg">Add some anime to see how long it takes.</p>`; return; }
-  if (!eps) { $("sOut").innerHTML = `<div class="callout">✓ All done. You finished all ${allEps} episodes.</div>`; return; }
+  const waiting = items.filter(notOut);
+  if (!eps) { $("sOut").innerHTML = waiting.length ? `<div class="callout">${allEps ? `✓ You've watched everything that's out (${allEps} episodes). ` : ""}Still to come out: ${waiting.map(it => esc(it.title) + (it.start ? ` (${esc(startText(it.start))})` : "")).join(", ")}.</div>` : `<div class="callout">✓ All done. You finished all ${allEps} episodes.</div>`; return; }
   // Movies count by length when you go by episodes (a 2-hour movie is about 5 episodes).
   const weight = items.reduce((a, it) => a + leftEps(it) * (it.format === "MOVIE" ? Math.max(1, Math.round(rawMin(it) / 24)) : 1), 0);
   // Counting what's left of today's amount: if you've already watched some today, today only has the rest.
@@ -573,16 +585,16 @@ function finishByHtml(p, { weight, mins, pace, fin, todayLog }) {
     <div class="row" style="margin-top:8px;justify-content:space-between">${status}${per !== pace ? `<button class="btn sm" type="button" data-usepace="${per}">Use ${fmt(per)} a day</button>` : ""}</div>${airing}</div>`;
 }
 function simpleRow(it, i, T) {
-  const e = T && T.entry ? T.entry(it.id) : null, seen = seenOf(it), total = it.to - it.from + 1, did = seen - it.from + 1, fin = !leftEps(it);
+  const e = T && T.entry ? T.entry(it.id) : null, seen = seenOf(it), total = it.to - it.from + 1, did = seen - it.from + 1, soon = notOut(it), fin = !soon && !leftEps(it);
   const next = seen + 1, movie = it.format === "MOVIE";
   const airing = it.status === "RELEASING" ? ` · ${it.episodes ? `${it.episodes - it.avail} more still airing` : "still airing"}` : "";
   const single = movie || (it.avail || 1) <= 1;
   return `<div class="q ${fin ? "fin" : ""}" data-i="${i}">${it.cover ? `<img src="${esc(it.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}
     <div><div class="t"><a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.title)}</a></div>
       <div class="meta">${esc(FORMAT[it.format] || it.format || "")}${single ? "" : ` · Episodes <input type="number" data-from min="1" max="${it.avail}" value="${it.from}" aria-label="From episode"> to <input type="number" data-to min="1" max="${it.avail}" value="${it.to}" aria-label="To episode"> of ${it.episodes || "?"}`}${esc(airing)}</div>
-      <div class="meta"><span>${fin ? `<span class="donetag">✓ Finished</span>` : `${leftEps(it)} ${leftEps(it) === 1 ? (movie ? "movie" : "episode") : "episodes"} left · ${fmtTime(leftMin(it))}`}</span>${!single ? `<span>${did}/${total} watched</span>` : ""}${e ? `<span>On your Tracker: ${esc(T.LABELS[e.status])} ${e.progress || 0}/${e.episodes || "?"}</span>` : ""}</div>
+      <div class="meta"><span>${soon ? `<span class="soontag">Not out yet${it.start ? ` · ${esc(startText(it.start))}` : ""}</span>` : fin ? `<span class="donetag">✓ Finished</span>` : `${leftEps(it)} ${leftEps(it) === 1 ? (movie ? "movie" : "episode") : "episodes"} left · ${fmtTime(leftMin(it))}`}</span>${!single ? `<span>${did}/${total} watched</span>` : ""}${e ? `<span>On your Tracker: ${esc(T.LABELS[e.status])} ${e.progress || 0}/${e.episodes || "?"}</span>` : ""}</div>
       ${!single ? `<div class="sb"><i style="width:${total ? Math.round(did / total * 100) : 0}%"></i></div>` : ""}
-      <div class="meta" style="margin-top:8px">${fin ? "" : `<button class="epbtn" data-epdone type="button">✓ ${movie ? "Watched" : `Ep ${next}`}</button>`}${did > 0 ? `<button class="btn sm" data-epundo type="button">Undo</button>` : ""}</div>
+      <div class="meta" style="margin-top:8px">${fin || soon ? "" : `<button class="epbtn" data-epdone type="button">✓ ${movie ? "Watched" : `Ep ${next}`}</button>`}${did > 0 ? `<button class="btn sm" data-epundo type="button">Undo</button>` : ""}</div>
       ${linkBits(it, e, T)}
     </div>
     <div class="side"><button class="ib" data-rm type="button" aria-label="Remove">✕</button></div></div>`;
@@ -804,7 +816,7 @@ function renderQueue(sched) {
     const watchedN = Math.max(0, Math.min(it.to, it.seen ?? 0) - it.from + 1), fsk = p.s.skipFill ? fillerSet(it) : null;
     let skipped = 0; if (fsk) for (let ep = Math.max(it.from, (it.seen ?? 0) + 1); ep <= it.to; ep++) if (fsk.has(ep)) skipped++;
     const e = T && T.entry ? T.entry(it.id) : null;
-    const airing = it.status === "RELEASING" ? ` · ${it.episodes ? `${it.episodes - it.avail} more still airing` : "still airing"}` : it.status === "NOT_YET_RELEASED" ? " · not out yet" : "";
+    const airing = it.status === "RELEASING" ? ` · ${it.episodes ? `${it.episodes - it.avail} more still airing` : "still airing"}` : it.status === "NOT_YET_RELEASED" ? ` · not out yet${it.start ? ` (${esc(startText(it.start))})` : ""}` : "";
     const fin = lastDay.get(it);
     const single = it.format === "MOVIE" || (it.avail || 1) <= 1;
     return `<div class="q" data-i="${i}">${it.cover ? `<img src="${esc(it.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}
@@ -1345,7 +1357,7 @@ async function shareImage(btn) {
 }
 
 /* ---------- plans: switch, new, rename, delete, share ---------- */
-$("planSel").addEventListener("change", () => { DB.current = $("planSel").value; save(); renderPlan.all = false; render(); syncLink(false); });
+$("planSel").addEventListener("change", () => { DB.current = $("planSel").value; save(); renderPlan.all = false; render(); syncLink(false); refreshPending(false); });
 $("newPlan").addEventListener("click", async () => {
   $("newRow").hidden = !$("newRow").hidden; if ($("newRow").hidden) return;
   // Season calendars for the schedule's current season and the two after it.
@@ -1430,6 +1442,29 @@ function route() {
 }
 addEventListener("hashchange", route);
 
+/* ---------- shows still to come out ----------
+ * A show added before it came out (or while airing) is checked on AniList again now and then, so it moves from
+ * "not out yet" to watchable on its own, and its episode count and release date stay current. Every 12 hours at most. */
+async function refreshPending(force) {
+  const p = P(); if (!p || p.type === "season") return;
+  const pend = p.items.filter(it => it.id > 0 && ["NOT_YET_RELEASED", "RELEASING"].includes(it.status));
+  if (!pend.length || (!force && Date.now() - (p.metaAt || 0) < 12 * 3600e3)) return;
+  p.metaAt = Date.now(); save();
+  let media; try { media = await byIds(pend.map(it => it.id)); } catch (e) { return; }
+  if (P() !== p) return;
+  let came = [];
+  for (const m of media) {
+    const it = p.items.find(x => x.id === m.id), fresh = itemOf(m, 1); if (!it) continue;
+    const wasOut = !notOut(it);
+    // Keep your range: if it ran to the last episode out, it runs to the new last one.
+    if (it.to >= it.avail) it.to = fresh.avail;
+    Object.assign(it, { status: fresh.status, avail: Math.max(it.avail || 0, fresh.avail), episodes: fresh.episodes || it.episodes, start: fresh.start || it.start, duration: it.duration || fresh.duration });
+    if (!wasOut && !notOut(it)) came.push(it.title);
+  }
+  changed();
+  if (came.length) toast(`Out now: ${came.slice(0, 3).join(", ")}${came.length > 3 ? "…" : ""}`);
+}
+
 /* ---------- catch-up binges linked to the schedule ----------
  * A catch-up binge made on the anime schedule remembers where it came from: the season, which shows
  * (your followed shows for that season, or the ones it started with) and whether OVAs, movies, specials and
@@ -1466,7 +1501,7 @@ document.addEventListener("click", ev => {
   if (ev.target.id !== "unlink") return;
   const p = P(); delete p.link; save(); render(); toast("Unlinked. This binge won't change on its own now.");
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) syncLink(false); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { syncLink(false); refreshPending(false); } });
 
 function trackerReady() {
   const T = TR(); if (!T) return;
@@ -1480,7 +1515,7 @@ function trackerReady() {
       if (moved.length) toast(`Updated from your Tracker: ${moved.slice(0, 3).join(", ")}${moved.length > 3 ? "…" : ""}`);
     });
   }
-  syncFromTracker(); changed(); syncLink(true);
+  syncFromTracker(); changed(); syncLink(true); refreshPending(false);
 }
 render(); route();
 if (window.Tracker) trackerReady();
