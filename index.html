@@ -603,13 +603,20 @@ function episodesOf(sh, key) {
 }
 function seasonShows(p, d) {
   const ids = new Set(p.season.src === "follows" ? followedIn(p.season.key) : p.season.ids || []);
-  return d.shows.filter(sh => ids.has(schedSid(sh)));
+  // Also match a show picked while only MyAnimeList had it ("mal…"), now that AniList has it ("al…").
+  const out = d.shows.filter(sh => ids.has(schedSid(sh)) || (sh.malId && ids.has("mal" + sh.malId)));
+  if (p.season.src !== "follows" && p.season.ids) {
+    const fix = out.filter(sh => !ids.has(schedSid(sh)));
+    if (fix.length) { p.season.ids = p.season.ids.map(x => { const sh = fix.find(s => "mal" + s.malId === x); return sh ? schedSid(sh) : x; }); save(); }
+  }
+  return out;
 }
 // Watched = your Tracker progress (or ticks saved in this binge if the show isn't on your Tracker).
 function seenEp(p, sh) {
   const T = TR(), e = T && T.entry ? (T.entry(sh.id) || (sh.malId ? T.entry(-sh.malId) : null)) : null;
   if (e) return e.status === "COMPLETED" ? sh.episodes || 9999 : e.progress || 0;
-  return (p.seen || {})[schedSid(sh)] || 0;
+  const seen = p.seen || {};
+  return seen[schedSid(sh)] || (sh.malId ? seen["mal" + sh.malId] : 0) || 0;
 }
 const fpOf = sh => [sh.premiere || "", sh.weekday ?? "", sh.time || "", sh.episodes || "", sh.delay ? sh.delay.until || "" : "", sh.drop ? "drop" : ""].join("|");
 async function renderSeason(force) {
