@@ -626,8 +626,10 @@ function episodesOf(sh, key) {
   const T = TR(), known = new Map((sh.upcoming || []).filter(u => u.ep).map(u => [u.ep, cstMs(u.at.slice(0, 10), u.at.slice(11, 16))]));
   const nx = T && T.nextRelease ? T.nextRelease(sh) : null;
   let anchorEp = null, anchorAt = null, anchorEst = true;
-  if (nx && nx.ep) { anchorEp = nx.ep; anchorAt = nx.at; anchorEst = nx.est; }
-  else if (sh.premiere) { anchorEp = sh.continuing && sh.aired ? null : 1; anchorAt = cstMs(sh.premiere, sh.time); anchorEst = !sh.time; }
+  // From the weekly timetable it's exact; from the weekly slot it's only an estimate if the slot's time is
+  // (worked out from the Japanese airing) or there's no time at all.
+  if (nx && nx.ep) { anchorEp = nx.ep; anchorAt = nx.at; anchorEst = nx.est && (!sh.time || !!sh.est); }
+  else if (sh.premiere) { anchorEp = sh.continuing && sh.aired ? null : 1; anchorAt = cstMs(sh.premiere, sh.time); anchorEst = !sh.time || !!sh.est; }
   if (anchorEp == null) return [];
   const total = sh.episodes || Math.max(anchorEp + 11, ...known.keys(), 12), out = [];
   for (let ep = 1; ep <= total && out.length < 80; ep++) {
@@ -635,7 +637,9 @@ function episodesOf(sh, key) {
     const at = sh.drop ? anchorAt : anchorAt + (ep - anchorEp) * 7 * 864e5;
     // A show continuing from last season: only this season's episodes.
     if (key && sh.continuing && at < seasonStart(key)) continue;
-    out.push({ ep, at, est: sh.drop ? anchorEst : ep !== anchorEp || anchorEst, noTime: !sh.time });
+    // "(est.)" only when the time itself is an estimate (worked out from the Japanese airing, or not announced).
+    // Episodes already out aren't marked, and later weeks of a confirmed weekly slot aren't either.
+    out.push({ ep, at, est: at > Date.now() && anchorEst, noTime: !sh.time });
   }
   return out;
 }
