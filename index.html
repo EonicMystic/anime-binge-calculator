@@ -98,6 +98,7 @@ input[type=number]{width:72px}
 .stat{background:var(--snow);border-radius:10px;padding:10px 12px}
 .stat b{display:block;font-family:var(--display);font-size:24px;font-weight:800;line-height:1.1}
 .stat span{font-size:12.5px;color:var(--muted)}
+.callout.warnbox{background:var(--warn-soft)}
 .callout{margin-top:12px;font-size:14px;background:var(--accent-soft);border-radius:10px;padding:10px 12px}
 .plan{display:grid;gap:0}
 .pd{display:grid;grid-template-columns:28px 86px minmax(0,1fr) auto;gap:8px;align-items:start;padding:9px 0;border-top:1px solid var(--line);font-size:14px}
@@ -572,7 +573,8 @@ function renderSimple() {
       <div class="stat"><b>${days}</b><span>${days === 1 ? "day" : "days"} to finish</span></div>
       <div class="stat"><b>${esc(fmtDate(fin, fin.getFullYear() !== new Date().getFullYear()))}</b><span>finish date at this pace</span></div></div>
     ${done ? `<div class="bar" style="margin-top:12px"><i style="width:${Math.round(done / allEps * 100)}%"></i></div><p class="muted" style="margin:6px 0 0">${Math.round(done / allEps * 100)}% done</p>` : ""}`;
-  $("sByOut").innerHTML = finishByHtml(p, { weight, mins, pace, fin, todayLog });
+  // The premiere you're catching up for (a sequel on the schedule): warn if this pace finishes after it.
+  $("sByOut").innerHTML = premiereHtml(p, { days: [{ date: iso(fin) }] }) + finishByHtml(p, { weight, mins, pace, fin, todayLog });
 }
 // Finish by a date: how much a day it takes, counting today (what you've already watched today counts toward it).
 function finishByHtml(p, { weight, mins, pace, fin, todayLog }) {
@@ -959,7 +961,8 @@ function premiereHtml(p, sched) {
   const pr = premiereFor(p); if (!pr) return "";
   const before = iso(addDays(parseIso(pr.premiere), -1)), last = sched.days.length ? sched.days[sched.days.length - 1].date : null;
   const set = p.s.deadline === before;
-  return `<div class="callout">🎬 <b>${esc(pr.title)}</b> premieres ${esc(parseIso(pr.premiere).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }))}. ${last && last < pr.premiere ? "Your current plan finishes before it." : last ? "Your current plan finishes after it starts." : ""}
+  const late = last && last >= pr.premiere ? Math.round((parseIso(last) - parseIso(pr.premiere)) / 864e5) : null;
+  return `<div class="callout ${late != null ? "warnbox" : ""}">🎬 <b>${esc(pr.title)}</b> premieres ${esc(parseIso(pr.premiere).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }))}. ${last && last < pr.premiere ? "✓ At this pace you finish before it." : late != null ? `<b>At this pace you finish ${esc(fmtDate(parseIso(last), parseIso(last).getFullYear() !== new Date().getFullYear()))}, ${late === 0 ? "the day it starts" : `${late} ${late === 1 ? "day" : "days"} after it starts`}.</b>` : ""}
     ${set ? "" : `<div class="row" style="margin-top:8px"><button class="btn sm primary" data-deadline="${before}" type="button">Finish before it premieres</button></div>`}</div>`;
 }
 function renderPlan(sched) {
