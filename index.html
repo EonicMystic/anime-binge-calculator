@@ -192,7 +192,10 @@ footer{font-size:12.5px;color:var(--muted)}
       <button class="btn sm" id="renamePlan" type="button">Rename</button>
       <button class="btn sm" id="sharePlan" type="button">Share link</button>
       <button class="btn sm" id="delPlan" type="button">Delete</button>
+      <button class="btn sm" id="archPlan" type="button">Archive</button>
+      <button class="btn sm" id="archList" type="button" hidden>Archived</button>
     </div>
+    <div id="archRow" hidden style="margin-top:10px"></div>
     <div class="row" style="margin-top:10px" id="kindRow"><span class="muted">Kind</span><span class="seg" role="group" aria-label="Kind of binge"><button type="button" data-type="plan">Planner</button><button type="button" data-type="simple">Simple</button></span><span class="muted" id="typeNote"></span></div>
     <div class="row" id="newRow" hidden style="margin-top:10px"><span class="muted">New binge:</span><button class="btn sm" data-newtype="plan" type="button">Planner</button><button class="btn sm" data-newtype="simple" type="button">Simple</button><span id="newSeasons"></span><button class="btn sm" id="newCancel" type="button">Cancel</button></div>
     <div class="row" id="renameRow" hidden style="margin-top:10px"><input type="text" id="renameIn" maxlength="60" aria-label="Plan name"><button class="btn sm primary" id="renameOk" type="button">Save</button></div>
@@ -803,7 +806,45 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && P(
 
 /* ---------- render ---------- */
 function renderPlans() {
-  $("planSel").innerHTML = Object.entries(DB.plans).sort((a, b) => a[1].at - b[1].at).map(([id, p]) => `<option value="${id}" ${id === DB.current ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+  // Archived binges stay out of this list (open them from Archived); the one you're looking at is shown either way.
+  $("planSel").innerHTML = Object.entries(DB.plans).filter(([id, p]) => !p.archived || id === DB.current).sort((a, b) => a[1].at - b[1].at)
+    .map(([id, p]) => `<option value="${id}" ${id === DB.current ? "selected" : ""}>${esc(p.name)}${p.archived ? " (archived)" : ""}</option>`).join("");
+  const arch = Object.entries(DB.plans).filter(([, p]) => p.archived).sort((a, b) => (b[1].archived || "").localeCompare(a[1].archived || ""));
+  $("archPlan").textContent = P().archived ? "Restore" : "Archive";
+  $("archList").hidden = !arch.length; $("archList").textContent = `Archived (${arch.length})`;
+  if (!arch.length) $("archRow").hidden = true;
+  $("archRow").innerHTML = `<div class="muted" style="font-size:13px;margin-bottom:6px">Archived binges: finished ones move here on their own, or archive one yourself. Open one to look back at it.</div>` +
+    arch.map(([id, p]) => `<div class="row" style="margin:4px 0"><span style="flex:1;min-width:0">${esc(p.name)} <span class="muted" style="font-size:13px">· ${p.archivedWhy === "done" ? "finished" : "archived"} ${esc(fmtDate(parseIso(p.archived), true))} · ${(p.items || []).length || (p.season ? "season" : 0)} ${(p.items || []).length === 1 ? "show" : p.season ? "calendar" : "shows"}</span></span><button class="btn sm" type="button" data-openarch="${id}">${id === DB.current ? "Open now" : "Open"}</button></div>`).join("");
+}
+// A binge is finished when every episode in it is watched and nothing is still to come out or still airing.
+function bingeDone(p) {
+  if (!p || p.type === "season" || !p.items || !p.items.length) return false;
+  if (p.items.some(it => notOut(it) || it.status === "RELEASING" || it.status === "NOT_YET_RELEASED")) return false;
+  if (p.items.every(it => leftEps(it) === 0)) return true;
+  if (p.type !== "plan") return false;
+  const sch = schedule(p);
+  return sch.days.length > 0 && sch.days.every(d => p.done[d.date]);
+}
+// Finished binges move to Archived by themselves (once; restore one and it stays out until it's finished again).
+function autoArchive() {
+  let moved = null;
+  for (const [id, p] of Object.entries(DB.plans)) {
+    if (p.archived) continue;
+    const done = bingeDone(p);
+    if (!done) { if (p.keepOut) delete p.keepOut; continue; }
+    if (p.keepOut) continue;
+    p.archived = today(); p.archivedWhy = "done";
+    if (id === DB.current) moved = p.name;
+  }
+  if (moved) { save(); toast(`"${moved}" is finished, so it moved to Archived. It stays open here until you switch.`); }
+}
+function archiveCurrent() {
+  const p = P();
+  if (p.archived) { delete p.archived; delete p.archivedWhy; p.keepOut = true; save(); render(); toast("Restored to your binges."); return; }
+  p.archived = today(); p.archivedWhy = "manual"; delete p.keepOut;
+  const next = Object.entries(DB.plans).filter(([, q]) => !q.archived).sort((a, b) => b[1].at - a[1].at)[0];
+  if (next) DB.current = next[0]; else { const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan("My binge"); DB.current = id; }
+  save(); render(); toast(`Archived "${p.name}". Open it any time from Archived.`);
 }
 function renderQueue(sched) {
   const p = P();
@@ -1037,7 +1078,7 @@ function needPace(p, sched) {
 }
 let SCHED = null;
 function render() {
-  renderPlans(); renderSettings();
+  autoArchive(); renderPlans(); renderSettings();
   const type = P().type, simple = type === "simple", season = type === "season";
   document.querySelectorAll("[data-type]").forEach(b => b.setAttribute("aria-pressed", b.dataset.type === type));
   $("kindRow").hidden = season;
@@ -1050,7 +1091,7 @@ function render() {
   SCHED = schedule(P());
   renderQueue(SCHED); renderResults(SCHED); renderPlan(SCHED);
 }
-function changed() { if (P().type === "season") { save(); renderSeason(); return; } save(); SCHED = schedule(P()); renderQueue(SCHED); if (P().type === "simple") renderSimple(); else { renderResults(SCHED); renderPlan(SCHED); } }
+function changed() { if (P().type === "season") { save(); renderSeason(); return; } autoArchive(); renderPlans(); save(); SCHED = schedule(P()); renderQueue(SCHED); if (P().type === "simple") renderSimple(); else { renderResults(SCHED); renderPlan(SCHED); } }
 
 /* ---------- adding anime ---------- */
 function addMedia(list, fromOf) {
@@ -1392,11 +1433,17 @@ $("renamePlan").addEventListener("click", () => { $("renameRow").hidden = !$("re
 $("renameOk").addEventListener("click", () => { const v = $("renameIn").value.trim(); if (v) { P().name = v; save(); renderPlans(); } $("renameRow").hidden = true; });
 $("renameIn").addEventListener("keydown", ev => { if (ev.key === "Enter") $("renameOk").click(); });
 $("delPlan").addEventListener("click", () => { $("delRow").hidden = !$("delRow").hidden; });
+$("archPlan").addEventListener("click", archiveCurrent);
+$("archList").addEventListener("click", () => { $("archRow").hidden = !$("archRow").hidden; });
+document.addEventListener("click", ev => {
+  const o = ev.target.closest("[data-openarch]"); if (!o) return;
+  DB.current = o.dataset.openarch; $("archRow").hidden = true; save(); render(); syncLink(false); refreshPending(false);
+});
 $("delNo").addEventListener("click", () => { $("delRow").hidden = true; });
 $("delYes").addEventListener("click", () => {
   delete DB.plans[DB.current];
   if (!Object.keys(DB.plans).length) DB.plans.p1 = newPlan("My binge");
-  DB.current = Object.keys(DB.plans)[0]; $("delRow").hidden = true; save(); render();
+  DB.current = (Object.entries(DB.plans).find(([, q]) => !q.archived) || Object.entries(DB.plans)[0])[0]; $("delRow").hidden = true; save(); render();
 });
 // Share link: the plan's shows, episode ranges and settings packed into the link (no checkmarks).
 function packPlan(p) {
@@ -1512,16 +1559,46 @@ async function syncLink(force) {
     .sort((a, b) => (a.premiere || "9999") < (b.premiere || "9999") ? -1 : 1);
   const seen = new Set(p.link.seen || []), have = new Set(p.items.map(it => it.id)), add = [];
   for (const sh of shows) for (const f of linkTodo(sh, p.link.extras)) if (!seen.has(f.id) && !have.has(f.id) && !add.includes(f.id)) add.push(f.id);
-  if (!add.length) return;
+  if (!add.length) return 0;
   p.link.seen = [...seen, ...add]; save();
   await addIds(add, "the schedule");
+  syncFromTracker(); changed();
+  return add.length;
 }
 function linkNoteHtml(p) {
-  if (!p.link || p.type === "season") return "";
+  if (p.type === "season") return "";
+  if (!p.link) return `<div class="row" style="margin:-4px 0 10px;font-size:13px"><button class="btn sm" type="button" id="linkOpen">Link to the schedule</button>
+    <span class="muted">Adds the earlier seasons of sequels you follow in a season, now and as you follow more. What's here and your progress stay.</span></div>
+    <div class="row" id="linkRow" hidden style="margin:-2px 0 12px"><span class="muted">Season:</span><span id="linkSeasons" class="row" style="gap:6px"></span>
+    <label class="chk"><input type="checkbox" id="linkExtras"> Include OVAs, movies, specials and spin-offs</label><button class="btn sm" type="button" id="linkCancel">Cancel</button></div>`;
   const what = p.link.mine ? "your followed sequels" : (p.link.shows || []).length === 1 ? "this show" : "these sequels";
   return `<div class="muted" style="font-size:13px;margin:-4px 0 10px">Linked to the ${esc(p.link.label || p.link.key)} schedule: earlier seasons for ${what} are added as they come up${p.link.extras ? ", with OVAs, movies, specials and spin-offs" : ""}. <button class="btn sm" type="button" id="unlink">Unlink</button></div>`;
 }
-document.addEventListener("click", ev => {
+document.addEventListener("click", async ev => {
+  if (ev.target.id === "linkCancel") { $("linkRow").hidden = true; return; }
+  if (ev.target.id === "linkOpen") {
+    $("linkRow").hidden = !$("linkRow").hidden; if ($("linkRow").hidden) return;
+    try { $("linkExtras").checked = !!JSON.parse(localStorage.getItem("catchup:extras") || "false"); } catch (e) {}
+    $("linkSeasons").innerHTML = `<span class="muted">Loading…</span>`;
+    try {
+      const idx = await (await fetch("/anime-schedule/data/index.json", { cache: "no-cache" })).json();
+      $("linkSeasons").innerHTML = ["previous", "current", "next", "later"].filter(k => idx[k]).map(k => {
+        const n = followedIn(idx[k].key).length;
+        return `<button class="btn sm" type="button" data-linkseason="${esc(idx[k].key)}" data-label="${esc(idx[k].label)}" ${n ? "" : "disabled title=\"You don't follow any shows in this season\""}>${esc(idx[k].label)} (${n} followed)</button>`;
+      }).join("");
+    } catch (e) { $("linkSeasons").innerHTML = `<span class="muted">Couldn't load the schedule.</span>`; }
+    return;
+  }
+  const ls = ev.target.closest("[data-linkseason]");
+  if (ls) {
+    const p = P();
+    // Everything already here counts as added, so nothing is duplicated and your progress stays as it is.
+    p.link = { key: ls.dataset.linkseason, label: ls.dataset.label, mine: true, extras: $("linkExtras").checked, seen: p.items.map(it => it.id), at: Date.now() };
+    save(); render();
+    const n = await syncLink(true);
+    if (!n) toast(`Linked to ${ls.dataset.label}. Nothing missing right now; new seasons will be added as you follow more.`);
+    return;
+  }
   if (ev.target.id !== "unlink") return;
   const p = P(); delete p.link; save(); render(); toast("Unlinked. This binge won't change on its own now.");
 });
