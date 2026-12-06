@@ -1601,10 +1601,12 @@ document.addEventListener("click", async ev => {
     $("linkSeasons").innerHTML = `<span class="muted">Loading…</span>`;
     try {
       const idx = await (await fetch("/anime-schedule/data/index.json", { cache: "no-cache" })).json();
-      $("linkSeasons").innerHTML = ["previous", "current", "next", "later"].filter(k => idx[k]).map(k => {
-        const n = followedIn(idx[k].key).length;
-        return `<button class="btn sm" type="button" data-linkseason="${esc(idx[k].key)}" data-label="${esc(idx[k].label)}" ${n ? "" : "disabled title=\"You don't follow any shows in this season\""}>${esc(idx[k].label)} (${n} followed)</button>`;
-      }).join("");
+      // Previous, current, next, then every future season with shows announced (older index files: just "later").
+      const list = ["previous", "current", "next"].filter(k => idx[k]).map(k => idx[k]).concat(idx.future || (idx.later ? [idx.later] : []));
+      $("linkSeasons").innerHTML = list.map(x => {
+        const n = followedIn(x.key).length;
+        return n ? `<button class="btn sm" type="button" data-linkseason="${esc(x.key)}" data-label="${esc(x.label)}">${esc(x.label)} (${n} followed)</button>` : "";
+      }).join("") || `<span class="muted">You don't follow any shows on the schedule yet.</span>`;
     } catch (e) { $("linkSeasons").innerHTML = `<span class="muted">Couldn't load the schedule.</span>`; }
     return;
   }
