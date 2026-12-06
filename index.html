@@ -477,6 +477,13 @@ function syncFromTracker() {
     const fresh = new Set();
     for (const it of p.items) {
       const e = T.entry(it.id); if (!e) continue;
+      // First time this binge sees a show: what you've already watched on your Tracker counts as watched here
+      // (Simple or Planner), so the binge starts where you are. A show already Completed is a rewatch and starts fresh.
+      if (!it.seeded) {
+        it.seeded = true;
+        const up0 = trackerUpto(p, it);
+        if (up0 != null && Math.min(it.to, up0) > seenOf(it)) { it.seen = Math.min(it.to, up0); if (p === P()) moved.push(`${it.title} (${it.seen} already watched)`); }
+      }
       const b = p.trk[it.id], prog = e.progress || 0;
       if (b && b.p === prog && b.s === e.status) continue;
       fresh.add(it);
@@ -1428,16 +1435,29 @@ function newSeasonPlan(key, label) {
   const id = "p" + Date.now().toString(36), p = newPlan(`${label || key} season`, "season");
   p.season = { key, label, src: "follows" }; DB.plans[id] = p; DB.current = id; save(); render();
 }
+// The Tracker's shared code loads in the background; wait for it (a few seconds at most) so new binges
+// start from where your Tracker says you are.
+function whenTracker(ms = 6000) {
+  return new Promise(res => {
+    if (TR()) return res(TR());
+    const t0 = Date.now(), iv = setInterval(() => { if (TR() || Date.now() - t0 > ms) { clearInterval(iv); res(TR()); } }, 100);
+  });
+}
 async function takeIncoming() {
   const inc = store.get("binge:incoming", null); if (!inc) return;
   try { localStorage.removeItem("binge:incoming"); } catch (e) {}
   if (inc.kind === "season") { newSeasonPlan(inc.key, inc.label); return; }
-  const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(inc.name || "Watch Order binge"); DB.current = id;
+  await whenTracker();
+  // A catch-up binge from the schedule is a Simple binge: tick off episodes as you go.
+  const type = inc.type || (inc.link ? "simple" : undefined);
+  const id = "p" + Date.now().toString(36); DB.plans[id] = newPlan(inc.name || "Watch Order binge", type); DB.current = id;
   if (inc.deadline) DB.plans[id].s.deadline = inc.deadline;
   // A catch-up binge from the schedule stays linked to it (see syncLink).
   if (inc.link && inc.link.key) DB.plans[id].link = { ...inc.link, seen: [...(inc.ids || [])], at: Date.now() };
   save(); render();
   await addIds(inc.ids || [], inc.name);
+  // Episodes you've already watched (per your Tracker) count as watched from the start.
+  syncFromTracker(); changed();
 }
 function route() {
   const h = location.hash.slice(1);
