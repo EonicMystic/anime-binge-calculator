@@ -501,15 +501,26 @@ function syncFromTracker() {
         if (now > before) {
           it.seen = now;
           // Counts toward today's pace only if it's new since this binge last looked (not progress from before the binge).
-          if (b) for (let k = Math.max(before, Math.min(it.to, b.s === "COMPLETED" ? it.to : b.p)); k < now; k++) logWatch(p, it, 1);
+          if (b) for (let k = Math.max(before, Math.min(it.to, b.s === "COMPLETED" ? it.to : b.p)); k < now; k++) logWatch(p, it, k + 1, 1);
           if (p === P()) moved.push(`${it.title} (+${now - before})`);
+        } else if (b && prog < b.p && now < before) {
+          // You moved your Tracker back (say from 8 to 6): the binge goes back too, and those episodes come off
+          // the days they were counted on.
+          const back = Math.max(it.from - 1, now);
+          for (let k = before; k > back; k--) logWatch(p, it, k, -1);
+          it.seen = back;
+          if (p === P()) moved.push(`${it.title} (back to ${back})`);
         }
       }
-      p.trk[it.id] = { p: prog, s: e.status };
+      p.trk[it.id] = { p: prog, s: e.status, back: !!(b && prog < b.p) };
     }
-    // Planner: a day is checked off once your Tracker covers every episode on it.
+    // Planner: a day is checked off once your Tracker covers every episode on it, and unchecked again if you
+    // move your Tracker back below an episode on it.
     if (p.type === "plan" && fresh.size) {
       for (const d of schedule(p).days) {
+        if (p.done[d.date] && d.units.some(u => fresh.has(u.it) && (p.trk[u.it.id] || {}).back && trackerUpto(p, u.it) != null && trackerUpto(p, u.it) < u.ep)) {
+          delete p.done[d.date]; if (p === P()) moved.push(`${fmtDate(parseIso(d.date))} unchecked`); continue;
+        }
         if (p.done[d.date] || !d.units.length || !d.units.some(u => fresh.has(u.it))) continue;
         if (d.units.every(u => { const up = trackerUpto(p, u.it); return up != null && up >= u.ep; })) {
           p.done[d.date] = true; if (p === P()) moved.push(fmtDate(parseIso(d.date)));
@@ -529,13 +540,22 @@ const seenOf = it => Math.min(it.to, Math.max(it.from - 1, it.seen ?? it.from - 
 const leftEps = it => Math.max(0, it.to - seenOf(it));
 const leftMin = it => leftEps(it) * rawMin(it);
 const epWeight = it => it.format === "MOVIE" ? Math.max(1, Math.round(rawMin(it) / 24)) : 1;
-// What you've ticked off each day: { "YYYY-MM-DD": { eps, mins } }, eps counting a movie by length.
-function logWatch(p, it, sign) {
-  const t = today(); p.log = p.log || {};
-  const d = p.log[t] || (p.log[t] = { eps: 0, mins: 0 });
+// What you've watched each day: { "YYYY-MM-DD": { eps, mins } }, eps counting a movie by length.
+// p.wlog remembers the day each episode was counted ("<show id>:<episode>": date), so taking an episode back
+// (Undo, or moving your Tracker back) takes it off the day you watched it, not off today, and an episode
+// that was never counted (already watched before the binge) takes nothing off.
+function logWatch(p, it, ep, sign) {
+  p.log = p.log || {}; p.wlog = p.wlog || {};
+  const key = it.id + ":" + ep;
+  let day;
+  if (sign > 0) { if (p.wlog[key]) return; day = p.wlog[key] = today(); }
+  else { day = p.wlog[key]; if (!day) return; delete p.wlog[key]; }
+  const d = p.log[day] || (p.log[day] = { eps: 0, mins: 0 });
   d.eps = Math.max(0, d.eps + sign * epWeight(it)); d.mins = Math.max(0, d.mins + sign * rawMin(it));
   // Keep about two months.
-  const cut = iso(addDays(new Date(), -60)); for (const k of Object.keys(p.log)) if (k < cut) delete p.log[k];
+  const cut = iso(addDays(new Date(), -60));
+  for (const k of Object.keys(p.log)) if (k < cut) delete p.log[k];
+  for (const k of Object.keys(p.wlog)) if (p.wlog[k] < cut) delete p.wlog[k];
 }
 function todayHtml(p) {
   const s = p.s, byEps = s.mode === "eps", pace = byEps ? Math.max(1, s.eps[1]) : Math.max(5, s.mins[1]);
@@ -1284,18 +1304,29 @@ function onSchedule(it) {
 }
 const mediaOf = it => ({ title: it.title, cover: it.cover, episodes: it.episodes, duration: it.duration, format: it.format, url: it.url, malId: it.malId });
 
+// After this page changes your Tracker, remember the new progress as seen, so the sync doesn't count it again.
+function trkSeen(p, it, prog) { const T = TR(), e = T && T.entry ? T.entry(it.id) : null; p.trk = p.trk || {}; p.trk[it.id] = { p: e ? e.progress || 0 : prog, s: e ? e.status : "CURRENT" }; }
 /* ---------- editing ---------- */
 $("queue").addEventListener("click", async ev => {
   const row = ev.target.closest("[data-i]"); if (!row) return;
   const p = P(), i = Number(row.dataset.i);
   if (ev.target.closest("[data-rm]")) { p.items.splice(i, 1); changed(); return; }
   if (ev.target.closest("[data-epdone]")) {
-    const it = p.items[i]; it.seen = seenOf(it) + 1; logWatch(p, it, 1);
+    const it = p.items[i]; it.seen = seenOf(it) + 1; logWatch(p, it, it.seen, 1);
     // Your Tracker moves forward to match (and the show goes to Watching if it isn't there yet).
-    const T = TR(); if (T && T.set) { const e = T.entry(it.id); if (!e || (e.progress || 0) < it.seen || e.status === "COMPLETED") T.set(it.id, { progress: it.seen }, mediaOf(it)); }
+    const T = TR(); if (T && T.set) { const e = T.entry(it.id); if (!e || (e.progress || 0) < it.seen || e.status === "COMPLETED") { T.set(it.id, { progress: it.seen }, mediaOf(it)); trkSeen(p, it, it.seen); } }
     changed(); if (!leftEps(it)) toast(`✓ Finished ${it.title}`); return;
   }
-  if (ev.target.closest("[data-epundo]")) { const it = p.items[i]; it.seen = Math.max(it.from - 1, seenOf(it) - 1); logWatch(p, it, -1); changed(); toast("Undone (your Tracker progress isn't changed)"); return; }
+  if (ev.target.closest("[data-epundo]")) {
+    const it = p.items[i], was = seenOf(it);
+    it.seen = Math.max(it.from - 1, was - 1); logWatch(p, it, was, -1);
+    // Your Tracker goes back too, if it was at the episode you just undid (so other progress is never lost).
+    const T = TR(), e = T && T.entry ? T.entry(it.id) : null; let moved = false;
+    if (e && T.set && ((e.progress || 0) === was || (e.status === "COMPLETED" && (e.episodes || it.to) === was))) {
+      T.set(it.id, { progress: it.seen }, mediaOf(it)); trkSeen(p, it, it.seen); moved = true;
+    }
+    changed(); toast(moved ? `Undone, and your Tracker is back to ${it.seen}` : "Undone"); return;
+  }
   if (ev.target.closest("[data-wl]")) { const T = TR(), it = p.items[i]; if (T && T.set) { T.set(it.id, { status: "PLANNING" }, mediaOf(it)); toast(`Added ${it.title} to your Tracker watchlist`); changed(); } return; }
   const fo = ev.target.closest("[data-follow]");
   if (fo) { const T = TR(); if (T && T.setFollowing) { const on = !T.isFollowing(fo.dataset.follow, fo.dataset.sid); T.setFollowing(fo.dataset.follow, fo.dataset.sid, on); toast(on ? "Following on the schedule" : "Unfollowed"); changed(); } return; }
@@ -1367,7 +1398,7 @@ document.addEventListener("change", ev => {
 });
 
 /* ---------- checking off days ----------
- * Checking a day moves your Tracker progress up to the last episode you watched that day (it never moves it back). */
+ * Checking a day moves your Tracker progress up to the last episode you watched that day; unchecking it moves it back if nothing else has moved it since. */
 $("plan").addEventListener("change", ev => {
   const c = ev.target.closest("[data-day]"); if (!c) return;
   const p = P(), date = c.dataset.day;
@@ -1386,6 +1417,20 @@ $("plan").addEventListener("change", ev => {
       upd.push(it.title);
     }
     if (upd.length) toast(`Tracker updated: ${upd.join(", ")}`);
+  }
+  // Unchecking a day takes your Tracker back to before it, for each show whose Tracker is still at that day's
+  // last episode (so a show you've watched further, or one checked on a later day, is left alone).
+  if (!c.checked && T && T.set) {
+    const day = SCHED.days.find(d => d.date === date), upd = [];
+    for (const r of day ? runsOf(day) : []) {
+      const it = r.it, last = Math.max(...day.units.filter(u => u.it === it).map(u => u.ep)), first = Math.min(...day.units.filter(u => u.it === it).map(u => u.ep));
+      const e = T.entry(it.id); if (!e) continue;
+      const at = e.status === "COMPLETED" ? (e.episodes || it.to) : (e.progress || 0);
+      if (at !== last || upd.includes(it.title)) continue;
+      T.set(it.id, { progress: first - 1 }, mediaOf(it)); trkSeen(p, it, first - 1);
+      upd.push(it.title);
+    }
+    if (upd.length) { save(); toast(`Tracker moved back: ${upd.join(", ")}`); }
   }
   renderPlan(SCHED); renderQueue(SCHED);
 });
