@@ -506,6 +506,8 @@ function syncFromTracker() {
         } else if (b && prog < b.p && now < before) {
           // You moved your Tracker back (say from 8 to 6): the binge goes back too, and those episodes come off
           // the days they were counted on.
+          // If that's before where the binge starts (it started after your Tracker progress), the start moves back too.
+          if (now < it.from - 1) it.from = Math.max(1, now + 1);
           const back = Math.max(it.from - 1, now);
           for (let k = before; k > back; k--) logWatch(p, it, k, -1);
           it.seen = back;
