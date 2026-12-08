@@ -1306,6 +1306,33 @@ function onSchedule(it) {
 }
 const mediaOf = it => ({ title: it.title, cover: it.cover, episodes: it.episodes, duration: it.duration, format: it.format, url: it.url, malId: it.malId });
 
+// The 3-episode check-in (same card as on the Tracker): when a binge takes a show to episode 3, a sheet asks
+// whether to keep watching it, pause it, give it a second chance later or drop it, with an optional rating.
+function showCheckins(ids) {
+  const T = TR(); if (!T || !T.checkinHtml) return;
+  const due = ids.map(id => T.entry(id)).filter(e => T.checkinDue(e));
+  if (!due.length) return;
+  let sh = $("ciSheet");
+  if (!sh) {
+    sh = document.createElement("div"); sh.id = "ciSheet"; sh.setAttribute("role", "dialog"); sh.setAttribute("aria-label", "Keep watching?");
+    sh.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:50;padding:12px max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -6px 24px rgba(0,0,0,.25);max-height:70vh;overflow:auto";
+    document.body.appendChild(sh);
+    sh.addEventListener("click", async ev => {
+      if (ev.target.id === "ciLater") { sh.hidden = true; return; }
+      const r = await T.checkinClick(ev); if (!r) return;
+      const it = P().items.find(x => x.id === r.id);
+      toast(`${it ? it.title + ": " : ""}${r.status === "CURRENT" ? "keeping it" : "moved to " + T.LABELS[r.status]}${r.score ? `, scored ${r.score}` : ""} on your Tracker`);
+      sh.querySelector(`[data-ci-id="${r.id}"]`)?.remove();
+      if (!sh.querySelector("[data-ci-id]")) sh.hidden = true;
+      render();
+    });
+  }
+  const have = new Set([...sh.querySelectorAll("[data-ci-id]")].map(x => Number(x.dataset.ciId)));
+  const add = due.filter(e => !have.has(e.id));
+  if (!sh.querySelector("[data-ci-id]")) sh.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:15px">Keep watching?</b><button type="button" id="ciLater" class="btn sm">Decide later</button></div>`;
+  sh.insertAdjacentHTML("beforeend", add.map(e => T.checkinHtml(e)).join(""));
+  sh.hidden = false;
+}
 // After this page changes your Tracker, remember the new progress as seen, so the sync doesn't count it again.
 function trkSeen(p, it, prog) { const T = TR(), e = T && T.entry ? T.entry(it.id) : null; p.trk = p.trk || {}; p.trk[it.id] = { p: e ? e.progress || 0 : prog, s: e ? e.status : "CURRENT" }; }
 /* ---------- editing ---------- */
@@ -1317,7 +1344,8 @@ $("queue").addEventListener("click", async ev => {
     const it = p.items[i]; it.seen = seenOf(it) + 1; logWatch(p, it, it.seen, 1);
     // Your Tracker moves forward to match (and the show goes to Watching if it isn't there yet).
     const T = TR(); if (T && T.set) { const e = T.entry(it.id); if (!e || (e.progress || 0) < it.seen || e.status === "COMPLETED") { T.set(it.id, { progress: it.seen }, mediaOf(it)); trkSeen(p, it, it.seen); } }
-    changed(); if (!leftEps(it)) toast(`✓ Finished ${it.title}`); return;
+    changed(); if (!leftEps(it)) toast(`✓ Finished ${it.title}`);
+    showCheckins([it.id]); return;
   }
   if (ev.target.closest("[data-epundo]")) {
     const it = p.items[i], was = seenOf(it);
@@ -1408,7 +1436,7 @@ $("plan").addEventListener("change", ev => {
   save();
   const T = TR();
   if (c.checked && T && T.set) {
-    const day = SCHED.days.find(d => d.date === date), upd = [];
+    const day = SCHED.days.find(d => d.date === date), upd = [], ciIds = [];
     // Everything up to and including this day counts as watched.
     const upto = new Map();
     for (const d of SCHED.days) { if (d.date > date) break; for (const u of d.units) upto.set(u.it, Math.max(upto.get(u.it) || 0, u.ep)); }
@@ -1416,9 +1444,10 @@ $("plan").addEventListener("change", ev => {
       const it = r.it, ep = upto.get(it) || r.to, e = T.entry(it.id);
       if (e && (e.progress || 0) >= ep) continue;
       T.set(it.id, { progress: ep }, mediaOf(it));
-      upd.push(it.title);
+      upd.push(it.title); ciIds.push(it.id);
     }
     if (upd.length) toast(`Tracker updated: ${upd.join(", ")}`);
+    showCheckins(ciIds);
   }
   // Unchecking a day takes your Tracker back to before it, for each show whose Tracker is still at that day's
   // last episode (so a show you've watched further, or one checked on a later day, is left alone).
@@ -1738,6 +1767,6 @@ render(); route();
 if (window.Tracker) trackerReady();
 </script>
 <!-- Shared with the anime tracker: your lists and the filler guide. Change the version when core.js changes. -->
-<script src="/anime-tracker/core.js?v=2026-12-08a" async onload="window.trackerReady&&trackerReady()"></script>
+<script src="/anime-tracker/core.js?v=2026-12-08b" async onload="window.trackerReady&&trackerReady()"></script>
 </body>
 </html>
