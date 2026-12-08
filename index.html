@@ -1185,7 +1185,7 @@ $("results").addEventListener("click", async ev => {
 });
 // Pick from your Tracker lists (Watching, Watchlist, Paused, Rewatching), starting after your progress.
 // Pick from your Tracker lists, starting after your progress. Filter by list and sort; ticks are kept while you switch.
-const PICK_LISTS = ["CURRENT", "REPEATING", "PLANNING", "PAUSED", "COMPLETED", "DROPPED"];
+const PICK_LISTS = ["CURRENT", "REPEATING", "PLANNING", "PAUSED", "RETRY", "COMPLETED", "DROPPED"];
 let pickList = store.get("binge:pick:list", "ALL"), pickSort = store.get("binge:pick:sort", "list");
 const picked = new Set();
 function renderTrackerPicker() {
@@ -1738,6 +1738,6 @@ render(); route();
 if (window.Tracker) trackerReady();
 </script>
 <!-- Shared with the anime tracker: your lists and the filler guide. Change the version when core.js changes. -->
-<script src="/anime-tracker/core.js?v=2026-12-03a" async onload="window.trackerReady&&trackerReady()"></script>
+<script src="/anime-tracker/core.js?v=2026-12-08a" async onload="window.trackerReady&&trackerReady()"></script>
 </body>
 </html>
