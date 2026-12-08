@@ -1635,16 +1635,43 @@ function linkTodo(sh, withExtras) {
 }
 async function syncLink(force) {
   const p = P(); if (!p || !p.link || p.type === "season") return;
-  if (!force && Date.now() - (p.link.checked || 0) < 10 * 60e3) return;
-  p.link.checked = Date.now(); save();
+  // Checks at most every 10 minutes, except right away when your follows for that season have changed.
+  const followNow = p.link.mine ? followedIn(p.link.key).slice().sort().join(",") : "";
+  if (!force && Date.now() - (p.link.checked || 0) < 10 * 60e3 && followNow === (p.link.follows || "")) return;
+  p.link.checked = Date.now(); p.link.follows = followNow; save();
   let d; try { d = await seasonData(p.link.key, force); } catch (e) { return; }
   if (P() !== p) return;
   const want = p.link.mine ? new Set(followedIn(p.link.key)) : new Set(p.link.shows || []);
   const shows = d.shows.filter(sh => want.has(schedSid(sh)) || (sh.malId && want.has("mal" + sh.malId)))
     .sort((a, b) => (a.premiere || "9999") < (b.premiere || "9999") ? -1 : 1);
   const seen = new Set(p.link.seen || []), have = new Set(p.items.map(it => it.id)), add = [];
-  for (const sh of shows) for (const f of linkTodo(sh, p.link.extras)) if (!seen.has(f.id) && !have.has(f.id) && !add.includes(f.id)) add.push(f.id);
-  if (!add.length) return 0;
+  p.link.parked = p.link.parked || {};
+  // Unfollowed a show: the seasons it brought in leave the binge, parked with their progress. Only ones the link
+  // added (not shows that were in the binge before you linked it), and not ones a show you still follow needs.
+  let removed = 0, restored = 0;
+  if (p.link.mine) {
+    const ids = sh => [...(sh.chain || (sh.first ? [sh.first] : [])), ...(p.link.extras ? sh.extras || [] : [])].map(f => f.id);
+    const needed = new Set(shows.flatMap(ids)), related = new Set(d.shows.flatMap(ids)), own = new Set(p.link.own || []);
+    const out = p.items.filter(it => seen.has(it.id) && !own.has(it.id) && related.has(it.id) && !needed.has(it.id));
+    for (const it of out) p.link.parked[it.id] = it;
+    if (out.length) { p.items = p.items.filter(it => !out.includes(it)); removed = out.length; }
+    // Followed again: parked seasons come back as they were.
+    for (const id of Object.keys(p.link.parked).map(Number)) {
+      if (needed.has(id) && !p.items.some(it => it.id === id)) { p.items.push(p.link.parked[id]); delete p.link.parked[id]; restored++; }
+    }
+    if (restored) {
+      // Put them back where they were: in the order the schedule lists them (your own shows keep their place first).
+      const order = new Map(shows.flatMap(ids).map((id, i) => [id, i]));
+      p.items = p.items.map((it, i) => [it, i]).sort((a, b) => (order.has(a[0].id) ? order.get(a[0].id) : -1) - (order.has(b[0].id) ? order.get(b[0].id) : -1) || a[1] - b[1]).map(x => x[0]);
+    }
+    if (removed || restored) {
+      save(); changed();
+      toast([removed ? `Removed ${removed} for shows you unfollowed (your progress is kept if you follow them again)` : "",
+             restored ? `Brought back ${restored} with your progress` : ""].filter(Boolean).join(". "));
+    }
+  }
+  for (const sh of shows) for (const f of linkTodo(sh, p.link.extras)) if (!seen.has(f.id) && !have.has(f.id) && !add.includes(f.id) && !p.link.parked[f.id]) add.push(f.id);
+  if (!add.length) return removed + restored;
   p.link.seen = [...seen, ...add]; save();
   await addIds(add, "the schedule");
   syncFromTracker(); changed();
@@ -1680,7 +1707,7 @@ document.addEventListener("click", async ev => {
   if (ls) {
     const p = P();
     // Everything already here counts as added, so nothing is duplicated and your progress stays as it is.
-    p.link = { key: ls.dataset.linkseason, label: ls.dataset.label, mine: true, extras: $("linkExtras").checked, seen: p.items.map(it => it.id), at: Date.now() };
+    p.link = { key: ls.dataset.linkseason, label: ls.dataset.label, mine: true, extras: $("linkExtras").checked, seen: p.items.map(it => it.id), own: p.items.map(it => it.id), at: Date.now() };
     save(); render();
     const n = await syncLink(true);
     if (!n) toast(`Linked to ${ls.dataset.label}. Nothing missing right now; new seasons will be added as you follow more.`);
@@ -1690,6 +1717,8 @@ document.addEventListener("click", async ev => {
   const p = P(); delete p.link; save(); render(); toast("Unlinked. This binge won't change on its own now.");
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { syncLink(false); refreshPending(false); } });
+// Following or unfollowing on the schedule in another tab updates a linked binge here.
+window.addEventListener("storage", ev => { if (ev.key && ev.key.startsWith("watchlist:")) syncLink(false); });
 
 function trackerReady() {
   const T = TR(); if (!T) return;
