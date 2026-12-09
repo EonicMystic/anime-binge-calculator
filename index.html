@@ -16,6 +16,7 @@
 <meta name="theme-color" content="#f3f5f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e121c" media="(prefers-color-scheme: dark)">
 <script>if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {}));</script>
+<script src="/auth.js"></script>
 <script src="/app-update.js" defer></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
 <style>
@@ -1824,6 +1825,14 @@ document.addEventListener("click", async ev => {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { syncLink(false); refreshPending(false); } });
 // Following or unfollowing on the schedule in another tab updates a linked binge here.
 window.addEventListener("storage", ev => { if (ev.key && ev.key.startsWith("watchlist:")) syncLink(false); });
+// Your binges changed in another tab or on another device (your Blake's Sites account): use the new copy, so an
+// older one still open here doesn't save over it.
+window.addEventListener("storage", ev => {
+  if (ev.key !== PKEY) return;
+  const d = store.get(PKEY, null); if (!d || !d.plans || !Object.keys(d.plans).length) return;
+  if (!d.plans[d.current]) d.current = Object.keys(d.plans)[0];
+  DB = d; SCHED = null; render();
+});
 
 function trackerReady() {
   const T = TR(); if (!T) return;
