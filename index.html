@@ -986,42 +986,55 @@ function deadlineHtml(p, sched) {
 // For a binge linked to a schedule season (a catch-up), the date that matters is when that season starts for you:
 // the earliest premiere among the shows you follow in it, whether or not they're in this binge.
 let PREM_LOADING = null;
-function followedPremiere(p) {
-  const key = p.link && p.link.key; if (!key) return null;
+function followedPremieres(p) {
+  const key = p.link && p.link.key; if (!key) return [];
   const se = (SEASONS || []).find(x => x.key === key) || (SEASON_DATA[key] && SEASON_DATA[key].d);
   if (!se) {
     if (PREM_LOADING !== key) { PREM_LOADING = key; seasonData(key).then(() => render()).catch(() => {}); }
-    return null;
+    return [];
   }
   const want = new Set(followedIn(key)), t = today();
-  let best = null;
-  for (const sh of se.shows || []) {
-    if (!want.has(schedSid(sh)) || !sh.premiere || sh.premiere <= t) continue;
-    if (!best || sh.premiere < best.premiere) best = { title: sh.title, premiere: sh.premiere, label: p.link.label || se.label, first: true };
-  }
-  return best;
+  return (se.shows || []).filter(sh => want.has(schedSid(sh)) && sh.premiere && sh.premiere > t)
+    .map(sh => ({ title: sh.title, premiere: sh.premiere, label: p.link.label || se.label, first: true }));
 }
-function premiereFor(p) {
-  const f = followedPremiere(p); if (f) return f;
-  if (!SEASONS) return null;
-  const ids = new Set(p.items.map(it => it.id)), mals = new Set(p.items.map(it => it.malId).filter(Boolean)), t = today();
-  let best = null;
-  for (const se of SEASONS) for (const sh of se.shows) {
-    if (!sh.premiere || sh.premiere <= t || ids.has(sh.id)) continue;
-    const chain = [...(sh.chain || (sh.first ? [sh.first] : []))];
-    if (!chain.some(f => ids.has(f.id) || (f.malId && mals.has(f.malId)))) continue;
-    if (!best || sh.premiere < best.premiere) best = { title: sh.title, premiere: sh.premiere, label: se.label };
+// Every upcoming premiere you could finish before, earliest first: for a linked catch-up, the shows you follow in
+// that season; otherwise sequels on the schedule that follow a show in this binge.
+function premiereList(p) {
+  let out = followedPremieres(p);
+  if (!out.length && SEASONS) {
+    const ids = new Set(p.items.map(it => it.id)), mals = new Set(p.items.map(it => it.malId).filter(Boolean)), t = today();
+    for (const se of SEASONS) for (const sh of se.shows) {
+      if (!sh.premiere || sh.premiere <= t || ids.has(sh.id)) continue;
+      const chain = [...(sh.chain || (sh.first ? [sh.first] : []))];
+      if (chain.some(f => ids.has(f.id) || (f.malId && mals.has(f.malId)))) out.push({ title: sh.title, premiere: sh.premiere, label: se.label });
+    }
   }
-  return best;
+  const seen = new Set();
+  out = out.sort((a, b) => a.premiere.localeCompare(b.premiere) || a.title.localeCompare(b.title))
+    .filter(x => { const k = x.title + "|" + x.premiere; if (seen.has(k)) return false; seen.add(k); x.k = k; return true; });
+  return out;
 }
+const premDay = d => parseIso(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 function premiereHtml(p, sched) {
-  const pr = premiereFor(p); if (!pr) return "";
-  const before = iso(addDays(parseIso(pr.premiere), -1)), last = sched.days.length ? sched.days[sched.days.length - 1].date : null;
-  const set = p.s.deadline === before;
+  const list = premiereList(p); if (!list.length) return "";
+  // The show you picked to finish before; if none, the one your finish-by date already lines up with, or the earliest.
+  const beforeOf = x => iso(addDays(parseIso(x.premiere), -1));
+  const pr = list.find(x => x.k === p.s.premPick) || list.find(x => beforeOf(x) === p.s.deadline) || list[0];
+  const before = beforeOf(pr), last = sched.days.length ? sched.days[sched.days.length - 1].date : null;
+  const set = p.s.deadline === before, first = pr.first && pr === list[0];
   const late = last && last >= pr.premiere ? Math.round((parseIso(last) - parseIso(pr.premiere)) / 864e5) : null;
-  return `<div class="callout ${late != null ? "warnbox" : ""}">🎬 ${pr.first ? `Your ${esc(pr.label)} starts with ` : ""}<b>${esc(pr.title)}</b>${pr.first ? "," : ""} ${pr.first ? "on" : "premieres"} ${esc(parseIso(pr.premiere).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }))}. ${last && last < pr.premiere ? "✓ At this pace you finish before it." : late != null ? `<b>At this pace you finish ${esc(fmtDate(parseIso(last), parseIso(last).getFullYear() !== new Date().getFullYear()))}, ${late === 0 ? "the day it starts" : `${late} ${late === 1 ? "day" : "days"} after it starts`}.</b>` : ""}
+  const pick = list.length > 1 ? `<label class="chk" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px">Finish before <select id="premPick" aria-label="Show to finish before" style="max-width:100%">${list.map(x => `<option value="${esc(x.k)}" ${x === pr ? "selected" : ""}>${esc(premDay(x.premiere))} · ${esc(x.title)}</option>`).join("")}</select></label>` : "";
+  return `<div class="callout ${late != null ? "warnbox" : ""}">${pick}🎬 ${first ? `Your ${esc(pr.label)} starts with ` : ""}<b>${esc(pr.title)}</b>${first ? "," : ""} ${first ? "on" : "premieres"} ${esc(premDay(pr.premiere))}. ${last && last < pr.premiere ? "✓ At this pace you finish before it." : late != null ? `<b>At this pace you finish ${esc(fmtDate(parseIso(last), parseIso(last).getFullYear() !== new Date().getFullYear()))}, ${late === 0 ? "the day it starts" : `${late} ${late === 1 ? "day" : "days"} after it starts`}.</b>` : ""}
     ${set ? "" : `<div class="row" style="margin-top:8px"><button class="btn sm primary" data-deadline="${before}" type="button">Finish before it premieres</button></div>`}</div>`;
 }
+document.addEventListener("change", e => {
+  if (e.target.id !== "premPick") return;
+  const s = S(), list = premiereList(P()), x = list.find(y => y.k === e.target.value);
+  s.premPick = e.target.value;
+  // If your finish-by date was set from another premiere, move it to this one.
+  if (x && s.deadline && list.some(y => iso(addDays(parseIso(y.premiere), -1)) === s.deadline)) s.deadline = iso(addDays(parseIso(x.premiere), -1));
+  save(); render();
+});
 function renderPlan(sched) {
   const p = P(), t = today();
   if (!sched.days.length) { $("plan").innerHTML = `<p class="msg">Your day-by-day plan shows up here.</p>`; $("planNote").textContent = ""; $("progress").innerHTML = ""; return; }
