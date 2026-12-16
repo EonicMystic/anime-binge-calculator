@@ -697,9 +697,11 @@ function episodesOf(sh, key) {
   else if (sh.premiere) { anchorEp = sh.continuing && sh.aired ? null : 1; anchorAt = cstMs(sh.premiere, sh.time); anchorEst = !sh.time || !!sh.est; }
   if (anchorEp == null) return [];
   const total = sh.episodes || Math.max(anchorEp + 11, ...known.keys(), 12), out = [];
+  // A multi-episode premiere (premiereEps: e.g. 7 on day one, then weekly): episodes 1-7 share the premiere slot.
+  const k = Math.max(1, sh.premiereEps || 1), slot = ep => (ep <= k ? 1 : ep - k + 1);
   for (let ep = 1; ep <= total && out.length < 80; ep++) {
     if (known.has(ep)) { out.push({ ep, at: known.get(ep), est: false, noTime: false }); continue; }
-    const at = sh.drop ? anchorAt : anchorAt + (ep - anchorEp) * 7 * 864e5;
+    const at = sh.drop ? anchorAt : anchorAt + (slot(ep) - slot(anchorEp)) * 7 * 864e5;
     // A show continuing from last season: only this season's episodes.
     if (key && sh.continuing && at < seasonStart(key)) continue;
     // "(est.)" only when the time itself is an estimate (worked out from the Japanese airing, or not announced).
