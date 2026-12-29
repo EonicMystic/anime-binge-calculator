@@ -699,9 +699,14 @@ function episodesOf(sh, key) {
   const total = sh.episodes || Math.max(anchorEp + 11, ...known.keys(), 12), out = [];
   // A multi-episode premiere (premiereEps: e.g. 7 on day one, then weekly): episodes 1-7 share the premiere slot.
   const k = Math.max(1, sh.premiereEps || 1), slot = ep => (ep <= k ? 1 : ep - k + 1);
+  // The premiere episodes came out on the premiere date itself, which isn't always a week before the weekly slot
+  // (Spirit Circle: 7 episodes on Sunday Dec 27, then Fridays from Jan 8), so don't count back from the slot for them.
+  const premAt = sh.premiere && !sh.continuing ? cstMs(sh.premiere, sh.time) : null;
   for (let ep = 1; ep <= total && out.length < 80; ep++) {
     if (known.has(ep)) { out.push({ ep, at: known.get(ep), est: false, noTime: false }); continue; }
-    const at = sh.drop ? anchorAt : anchorAt + (slot(ep) - slot(anchorEp)) * 7 * 864e5;
+    const at = sh.drop ? anchorAt
+      : ep <= k && anchorEp > k && premAt != null ? premAt
+      : anchorAt + (slot(ep) - slot(anchorEp)) * 7 * 864e5;
     // A show continuing from last season: only this season's episodes.
     if (key && sh.continuing && at < seasonStart(key)) continue;
     // "(est.)" only when the time itself is an estimate (worked out from the Japanese airing, or not announced).
