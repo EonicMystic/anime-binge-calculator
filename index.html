@@ -689,11 +689,17 @@ const followedIn = (key) => { try { return JSON.parse(localStorage.getItem("watc
 const seasonStart = key => { const [y, se] = String(key).split("-"), m = { winter: 1, spring: 4, summer: 7, fall: 10 }[se] || 1; return Date.UTC(Number(y), m - 1, 1) - 14 * 864e5; };
 function episodesOf(sh, key) {
   const T = TR(), known = new Map((sh.upcoming || []).filter(u => u.ep).map(u => [u.ep, cstMs(u.at.slice(0, 10), u.at.slice(11, 16))]));
+  // Episodes already out on the US service, with when each showed up there (schedule's usOutAt).
+  (sh.usOutAt || []).forEach((at, i) => { if (at && !known.has(i + 1)) known.set(i + 1, cstMs(at.slice(0, 10), at.slice(11, 16))); });
   const nx = T && T.nextRelease ? T.nextRelease(sh) : null;
   let anchorEp = null, anchorAt = null, anchorEst = true;
   // From the weekly timetable it's exact; from the weekly slot it's only an estimate if the slot's time is
   // (worked out from the Japanese airing) or there's no time at all.
-  if (nx && nx.ep) { anchorEp = nx.ep; anchorAt = nx.at; anchorEst = nx.est && (!sh.time || !!sh.est); }
+  if (nx && nx.ep) {
+    anchorEp = nx.ep; anchorAt = nx.at; anchorEst = nx.est && (!sh.time || !!sh.est);
+    // The US service is ahead of the timetable's next episode: the next weekly slot is the episode after what's out.
+    if (sh.usOut && anchorEp <= sh.usOut) anchorEp = sh.usOut + 1;
+  }
   else if (sh.premiere) { anchorEp = sh.continuing && sh.aired ? null : 1; anchorAt = cstMs(sh.premiere, sh.time); anchorEst = !sh.time || !!sh.est; }
   if (anchorEp == null) return [];
   const total = sh.episodes || Math.max(anchorEp + 11, ...known.keys(), 12), out = [];
