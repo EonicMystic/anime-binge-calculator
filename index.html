@@ -710,6 +710,12 @@ function episodesOf(sh, key) {
   const premAt = sh.premiere && !sh.continuing ? cstMs(sh.premiere, sh.time) : null;
   for (let ep = 1; ep <= total && out.length < 80; ep++) {
     if (known.has(ep)) { out.push({ ep, at: known.get(ep), est: false, noTime: false }); continue; }
+    // Out on the US service, but when isn't known (usOutBy: the latest it could have come out). Not guessed.
+    if (sh.usOut && ep <= sh.usOut) {
+      const by = (sh.usOutBy || [])[ep - 1];
+      out.push({ ep, at: by ? cstMs(by.slice(0, 10), by.slice(11, 16)) : Date.now(), undated: true, by: by || null, est: false, noTime: false });
+      continue;
+    }
     const at = sh.drop ? anchorAt
       : ep <= k && anchorEp > k && premAt != null ? premAt
       : anchorAt + (slot(ep) - slot(anchorEp)) * 7 * 864e5;
@@ -776,7 +782,9 @@ async function renderSeason(force) {
   $("seasonBehind").innerHTML = behind.length ? `<div class="callout warn">${behind.length} ${behind.length === 1 ? "episode is" : "episodes are"} out that you haven't checked off: ${[...new Set(behind.map(x => x.sh.title))].slice(0, 4).map(esc).join(", ")}${new Set(behind.map(x => x.sh.title)).size > 4 ? "…" : ""}.</div>` : "";
   // Week by week from the start of this week (earlier weeks on request).
   const byDay = new Map();
-  for (const x of eps.sort((a, b) => a.at - b.at)) { const k = cstDate(x.at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(x); }
+  // Episodes that are out but whose release date isn't known get their own list above the weeks.
+  const undated = eps.filter(x => x.undated).sort((a, b) => a.sh.title.localeCompare(b.sh.title) || a.ep - b.ep);
+  for (const x of eps.filter(x => !x.undated).sort((a, b) => a.at - b.at)) { const k = cstDate(x.at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(x); }
   const weekStart = k => { const d = parseIso(k); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
   const thisWeek = weekStart(t);
   const daysK = [...byDay.keys()].sort().filter(k => renderSeason.all || weekStart(k) >= thisWeek || byDay.get(k).some(x => x.ep > seenEp(p, x.sh)));
@@ -785,6 +793,13 @@ async function renderSeason(force) {
   // Open by default: this week, or the first week still to come.
   const openS = weeksS.has(thisWeek) ? thisWeek : ([...weeksS.keys()].find(wk => wk > thisWeek) || [...weeksS.keys()][0]);
   let html = weekTools(weeksS.size);
+  if (undated.some(x => renderSeason.all || x.ep > seenEp(p, x.sh))) {
+    html += `<div class="sd"><div class="dt">Already out<small>date unknown</small></div><div>${undated.map(x => {
+      const done = x.ep <= seenEp(p, x.sh);
+      const by = x.by ? `out by ${fmtDate(parseIso(x.by.slice(0, 10)))}` : "out now";
+      return `<label class="se ${done ? "done" : ""} out"><input type="checkbox" data-sep="${esc(schedSid(x.sh))}" data-ep="${x.ep}" ${done ? "checked" : ""} aria-label="Watched ${esc(x.sh.title)} episode ${x.ep}"><span class="tm">—</span><span class="nm"><b>${esc(x.sh.title)}</b> · Ep ${x.ep} <span class="est" title="It's on the US service, but no source has the day it came out">(${esc(by)})</span></span></label>`;
+    }).join("")}</div></div>`;
+  }
   for (const [wk, keys] of weeksS) {
     const all = keys.flatMap(k => byDay.get(k)), seen = all.filter(x => x.ep <= seenEp(p, x.sh)).length;
     const sum = `<small>${all.length} ${all.length === 1 ? "episode" : "episodes"}</small>${seen === all.length ? `<span class="okc">✓ All watched</span>` : seen ? `<small>${seen} watched</small>` : ""}`;
