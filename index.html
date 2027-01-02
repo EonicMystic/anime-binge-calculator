@@ -721,6 +721,9 @@ function episodesOf(sh, key) {
       : anchorAt + (slot(ep) - slot(anchorEp)) * 7 * 864e5;
     // A show continuing from last season: only this season's episodes.
     if (key && sh.continuing && at < seasonStart(key)) continue;
+    // Counting back from the weekly slot put an episode in the past, but the US service didn't have it at the last
+    // check (usOut): its date isn't known, so don't guess one.
+    if (sh.usOut && ep > sh.usOut && at < Date.now()) { out.push({ ep, at: Date.now(), undated: true, by: null, notOut: true, est: false, noTime: false }); continue; }
     // "(est.)" only when the time itself is an estimate (worked out from the Japanese airing, or not announced).
     // Episodes already out aren't marked, and later weeks of a confirmed weekly slot aren't either.
     out.push({ ep, at, est: at > Date.now() && anchorEst, noTime: !sh.time });
@@ -794,9 +797,9 @@ async function renderSeason(force) {
   const openS = weeksS.has(thisWeek) ? thisWeek : ([...weeksS.keys()].find(wk => wk > thisWeek) || [...weeksS.keys()][0]);
   let html = weekTools(weeksS.size);
   if (undated.some(x => renderSeason.all || x.ep > seenEp(p, x.sh))) {
-    html += `<div class="sd"><div class="dt">Already out<small>date unknown</small></div><div>${undated.map(x => {
+    html += `<div class="sd"><div class="dt">Date unknown<small>no source has it</small></div><div>${undated.map(x => {
       const done = x.ep <= seenEp(p, x.sh);
-      const by = x.by ? `out by ${fmtDate(parseIso(x.by.slice(0, 10)))}` : "out now";
+      const by = x.notOut ? "not on the US service at the last check" : x.by ? `out by ${fmtDate(parseIso(x.by.slice(0, 10)))}` : "out now";
       return `<label class="se ${done ? "done" : ""} out"><input type="checkbox" data-sep="${esc(schedSid(x.sh))}" data-ep="${x.ep}" ${done ? "checked" : ""} aria-label="Watched ${esc(x.sh.title)} episode ${x.ep}"><span class="tm">—</span><span class="nm"><b>${esc(x.sh.title)}</b> · Ep ${x.ep} <span class="est" title="It's on the US service, but no source has the day it came out">(${esc(by)})</span></span></label>`;
     }).join("")}</div></div>`;
   }
