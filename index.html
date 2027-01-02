@@ -210,6 +210,7 @@ footer{font-size:12.5px;color:var(--muted)}
     </div>
     <div id="archRow" hidden style="margin-top:10px"></div>
     <div class="row" style="margin-top:10px" id="kindRow"><span class="muted">Kind</span><span class="seg" role="group" aria-label="Kind of binge"><button type="button" data-type="plan">Planner</button><button type="button" data-type="simple">Simple</button></span><span class="muted" id="typeNote"></span></div>
+    <div class="row" style="margin-top:10px" id="rateRow"><label for="rateEvery" class="muted">Rate as you go</label><span>every <input type="number" id="rateEvery" min="0" max="99" style="width:4.5em" aria-describedby="rateNote"> episodes</span><span class="muted" id="rateNote">0 = off · applies to all your binges</span></div>
     <div class="row" id="newRow" hidden style="margin-top:10px"><span class="muted">New binge:</span><button class="btn sm" data-newtype="plan" type="button">Planner</button><button class="btn sm" data-newtype="simple" type="button">Simple</button><span id="newSeasons"></span><button class="btn sm" id="newCancel" type="button">Cancel</button></div>
     <div class="row" id="renameRow" hidden style="margin-top:10px"><input type="text" id="renameIn" maxlength="60" aria-label="Plan name"><button class="btn sm primary" id="renameOk" type="button">Save</button></div>
     <div class="row" id="delRow" hidden style="margin-top:10px"><span class="muted">Delete this plan?</span><button class="btn sm" id="delYes" type="button">Delete</button><button class="btn sm" id="delNo" type="button">Keep</button></div>
@@ -882,7 +883,9 @@ document.addEventListener("change", ev => {
   const e = T && T.entry ? (T.entry(sh.id) || (sh.malId ? T.entry(-sh.malId) : null)) : null;
   // Checking an episode marks it (and the ones before it) watched on your Tracker; unchecking goes back one.
   if (T && T.set && sh.id > 0 && (c.checked ? !e || (e.progress || 0) < ep : e && (e.progress || 0) >= ep)) {
+    const from = e ? e.progress || 0 : 0;
     T.set(sh.id, { progress: val }, { title: sh.title, cover: sh.cover, episodes: sh.episodes, duration: sh.length, format: "TV", url: sh.url, malId: sh.malId });
+    if (c.checked) { showCheckins([sh.id]); showFinished([sh.id]); showRating([{ id: sh.id, from, to: val }]); }
   } else { p.seen = p.seen || {}; p.seen[schedSid(sh)] = val; save(); }
   renderSeason();
 });
@@ -1376,7 +1379,7 @@ function ciSheet() {
     sh = document.createElement("div"); sh.id = "ciSheet"; sh.setAttribute("role", "dialog"); sh.setAttribute("aria-label", "Your shows");
     sh.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:50;padding:12px max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -6px 24px rgba(0,0,0,.25);max-height:70vh;overflow:auto";
     document.body.appendChild(sh);
-    const done = id => { sh.querySelector(`[data-ci-id="${id}"],[data-fin-id="${id}"]`)?.remove(); if (!sh.querySelector("[data-ci-id],[data-fin-id]")) sh.hidden = true; };
+    const done = id => { sh.querySelector(`[data-ci-id="${id}"],[data-fin-id="${id}"],[data-rate-id="${id}"]`)?.remove(); if (!sh.querySelector("[data-ci-id],[data-fin-id],[data-rate-id]")) sh.hidden = true; };
     sh.addEventListener("click", async ev => {
       if (ev.target.id === "ciLater") { sh.hidden = true; return; }
       // Finished a show: save the rating (if one was picked) to your Tracker, or skip it.
@@ -1388,13 +1391,21 @@ function ciSheet() {
         if (fb.dataset.fin === "save" && score > 0 && T && T.set) { T.set(id, { score }, it ? mediaOf(it) : undefined); toast(`${it ? it.title + ": " : ""}scored ${score} on your Tracker`); }
         done(id); render(); return;
       }
+      // Rate as you go: save the score (if one was picked) to your Tracker, or skip it.
+      const rb = ev.target.closest("[data-rate]");
+      if (rb) {
+        const card = rb.closest("[data-rate-id]"), id = Number(card.dataset.rateId), e = T.entry(id);
+        const score = Number(card.querySelector("[data-rate-score]").value || 0);
+        if (rb.dataset.rate === "save" && score > 0 && T.set) { T.set(id, { score }); toast(`${e ? e.title + ": " : ""}scored ${score} on your Tracker`); }
+        done(id); render(); return;
+      }
       const r = await T.checkinClick(ev); if (!r) return;
       const it = P().items.find(x => x.id === r.id);
       toast(`${it ? it.title + ": " : ""}${r.status === "CURRENT" ? "keeping it" : "moved to " + T.LABELS[r.status]}${r.score ? `, scored ${r.score}` : ""} on your Tracker`);
       done(r.id); render();
     });
   }
-  if (!sh.querySelector("[data-ci-id],[data-fin-id]")) sh.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:2px"><button type="button" id="ciLater" class="btn sm">Decide later</button></div>`;
+  if (!sh.querySelector("[data-ci-id],[data-fin-id],[data-rate-id]")) sh.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:2px"><button type="button" id="ciLater" class="btn sm">Decide later</button></div>`;
   return sh;
 }
 // The 3-episode check-in (same card as on the Tracker): when a binge takes a show to episode 3, a sheet asks
@@ -1415,10 +1426,41 @@ function showFinished(ids, dropped) {
   const sh = ciSheet(), have = new Set([...sh.querySelectorAll("[data-fin-id]")].map(x => Number(x.dataset.finId)));
   sh.insertAdjacentHTML("beforeend", fin.filter(e => !have.has(e.id)).map(e => `<div class="ci fin" data-fin-id="${e.id}" role="group" aria-label="Rate ${esc(e.title)}">
     <div class="ci-q"><b>${dropped ? `✕ You dropped ${esc(e.title)}` : `✓ You finished ${esc(e.title)}`}</b> <span>How would you rate it?</span></div>
-    <div class="ci-b"><select data-fin-score aria-label="Your score"><option value="0">Pick a score</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<option value="${n}" ${Math.round(e.score || 0) === n ? "selected" : ""}>Score ${n}</option>`).join("")}</select>
+    <div class="ci-b"><select data-fin-score aria-label="Your score">${T.scoreOptions ? T.scoreOptions(e.score) : ""}</select>
       <button type="button" data-fin="save" class="primary">Save rating</button><button type="button" data-fin="skip">Skip</button></div></div>`).join(""));
   sh.hidden = false;
 }
+// Rate as you go: every N episodes (your setting, saved to your account and used by all your binges), a card offers
+// to update the show's score on your Tracker. Comes up when you pass episode N, 2N, 3N... until the show is finished
+// (finishing gets its own card), not where the 3-episode check-in already asks, and once per show and episode.
+const RATE_KEY = "binge:rateEvery", RATE_ASKED = "binge:rateAsked";
+const rateEvery = () => Math.max(0, Math.round(Number(store.get(RATE_KEY, 0)) || 0));
+function showRating(changes) {   // changes: [{ id, from, to }] = Tracker progress before and after
+  const N = rateEvery(), T = TR(); if (!N || !T || !T.entry) return;
+  const asked = store.get(RATE_ASKED, {}), cards = [];
+  for (const { id, from, to } of changes) {
+    const e = T.entry(id); if (!e || to <= from) continue;
+    if (["COMPLETED", "DROPPED"].includes(e.status) || (e.episodes && to >= e.episodes)) continue;
+    const ep = Math.floor(to / N) * N;          // the last multiple of N you just reached
+    if (ep <= from || ep < 1) continue;
+    if (ep === (T.CHECKIN_AT || 3) && T.checkinDue && T.checkinDue(e)) continue;   // the check-in card asks there
+    const done = asked[id] || [];
+    if (done.includes(ep)) continue;
+    asked[id] = [...done, ep].slice(-40);
+    cards.push({ e, ep });
+  }
+  if (!cards.length) return;
+  store.set(RATE_ASKED, asked);
+  const sh = ciSheet(), have = new Set([...sh.querySelectorAll("[data-rate-id]")].map(x => Number(x.dataset.rateId)));
+  sh.insertAdjacentHTML("beforeend", cards.filter(c => !have.has(c.e.id)).map(({ e, ep }) => `<div class="ci fin" data-rate-id="${e.id}" role="group" aria-label="Rate ${esc(e.title)} so far">
+    <div class="ci-q"><b>${esc(e.title)} · episode ${ep}</b> <span>How would you rate it so far?${e.score ? ` (now ${Math.round(e.score)}${T.scoreLabel && T.scoreLabel(e.score) ? " · " + esc(T.scoreLabel(e.score)) : ""})` : ""}</span></div>
+    <div class="ci-b"><select data-rate-score aria-label="Your score">${T.scoreOptions ? T.scoreOptions(e.score) : ""}</select>
+      <button type="button" data-rate="save" class="primary">Save rating</button><button type="button" data-rate="skip">Skip</button></div></div>`).join(""));
+  sh.hidden = false;
+}
+$("rateEvery").value = rateEvery() || 0;
+$("rateEvery").addEventListener("change", ev => { const n = Math.max(0, Math.min(99, Math.round(Number(ev.target.value)) || 0)); ev.target.value = n; store.set(RATE_KEY, n); toast(n ? `You'll be asked to rate every ${n} episodes` : "Rate as you go is off"); });
+addEventListener("storage", ev => { if (ev.key === RATE_KEY) $("rateEvery").value = rateEvery() || 0; });
 // After this page changes your Tracker, remember the new progress as seen, so the sync doesn't count it again.
 function trkSeen(p, it, prog) { const T = TR(), e = T && T.entry ? T.entry(it.id) : null; p.trk = p.trk || {}; p.trk[it.id] = { p: e ? e.progress || 0 : prog, s: e ? e.status : "CURRENT" }; }
 /* ---------- editing ---------- */
@@ -1449,11 +1491,11 @@ $("queue").addEventListener("click", async ev => {
     changed(); toast(`${it.title} is back in this binge`); return;
   }
   if (ev.target.closest("[data-epdone]")) {
-    const it = p.items[i]; it.seen = seenOf(it) + 1; logWatch(p, it, it.seen, 1);
+    const it = p.items[i], before = seenOf(it); it.seen = before + 1; logWatch(p, it, it.seen, 1);
     // Your Tracker moves forward to match (and the show goes to Watching if it isn't there yet).
     const T = TR(); if (T && T.set) { const e = T.entry(it.id); if (!e || (e.progress || 0) < it.seen || e.status === "COMPLETED") { T.set(it.id, { progress: it.seen }, mediaOf(it)); trkSeen(p, it, it.seen); } }
     changed(); if (!leftEps(it)) toast(`✓ Finished ${it.title}`);
-    showCheckins([it.id]); showFinished([it.id]); return;
+    showCheckins([it.id]); showFinished([it.id]); showRating([{ id: it.id, from: before, to: it.seen }]); return;
   }
   if (ev.target.closest("[data-epundo]")) {
     const it = p.items[i], was = seenOf(it);
@@ -1544,18 +1586,19 @@ $("plan").addEventListener("change", ev => {
   save();
   const T = TR();
   if (c.checked && T && T.set) {
-    const day = SCHED.days.find(d => d.date === date), upd = [], ciIds = [];
+    const day = SCHED.days.find(d => d.date === date), upd = [], ciIds = [], rates = [];
     // Everything up to and including this day counts as watched.
     const upto = new Map();
     for (const d of SCHED.days) { if (d.date > date) break; for (const u of d.units) upto.set(u.it, Math.max(upto.get(u.it) || 0, u.ep)); }
     for (const r of day ? runsOf(day) : []) {
       const it = r.it, ep = upto.get(it) || r.to, e = T.entry(it.id);
       if (e && (e.progress || 0) >= ep) continue;
+      rates.push({ id: it.id, from: e ? e.progress || 0 : 0, to: ep });
       T.set(it.id, { progress: ep }, mediaOf(it));
       upd.push(it.title); ciIds.push(it.id);
     }
     if (upd.length) toast(`Tracker updated: ${upd.join(", ")}`);
-    showCheckins(ciIds); showFinished(ciIds);
+    showCheckins(ciIds); showFinished(ciIds); showRating(rates);
   }
   // Unchecking a day takes your Tracker back to before it, for each show whose Tracker is still at that day's
   // last episode (so a show you've watched further, or one checked on a later day, is left alone).
@@ -1883,6 +1926,6 @@ render(); route();
 if (window.Tracker) trackerReady();
 </script>
 <!-- Shared with the anime tracker: your lists and the filler guide. Change the version when core.js changes. -->
-<script src="/anime-tracker/core.js?v=2026-12-08b" async onload="window.trackerReady&&trackerReady()"></script>
+<script src="/anime-tracker/core.js?v=2027-01-01" async onload="window.trackerReady&&trackerReady()"></script>
 </body>
 </html>
